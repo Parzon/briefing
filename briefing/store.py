@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from briefing.models import Item
+from briefing.votes import ACTIONS, Vote
 
 
 def _encode(dt: Optional[datetime]) -> Optional[str]:
@@ -64,6 +65,16 @@ class Store:
             self._conn.execute(
                 "ALTER TABLE items ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'"
             )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS votes (
+                update_id INTEGER PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                item_id INTEGER NOT NULL,
+                action TEXT NOT NULL
+            )
+            """
+        )
         self._conn.commit()
 
     def _to_item(self, row) -> Item:
@@ -138,6 +149,59 @@ class Store:
 
     def count(self) -> int:
         return self._conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+
+    def add_vote(self, vote: Vote) -> bool:
+        """Store the vote and return True; return False if update_id is already stored.
+
+        Raises ValueError if vote.item_id is not a stored item (checked first).
+        """
+        if self._conn.execute(
+            "SELECT 1 FROM items WHERE id = ?", (vote.item_id,)
+        ).fetchone() is None:
+            raise ValueError(f"unknown item id: {vote.item_id!r}")
+        try:
+            self._conn.execute(
+                "INSERT INTO votes (update_id, user_id, item_id, action)"
+                " VALUES (?, ?, ?, ?)",
+                (vote.update_id, vote.user_id, vote.item_id, vote.action),
+            )
+        except sqlite3.IntegrityError:
+            self._conn.rollback()
+            return False
+        self._conn.commit()
+        return True
+
+    def votes_for(self, item_id: int) -> list[Vote]:
+        """Every stored vote on the item, ordered by update_id ascending."""
+        rows = self._conn.execute(
+            "SELECT update_id, user_id, item_id, action FROM votes"
+            " WHERE item_id = ? ORDER BY update_id ASC",
+            (item_id,),
+        ).fetchall()
+        return [
+            Vote(update_id=row[0], user_id=row[1], item_id=row[2], action=row[3])
+            for row in rows
+        ]
+
+    def vote_counts(self, item_id: int) -> dict:
+        """Counts per action, each user counted once by their latest vote."""
+        counts = {action: 0 for action in ACTIONS}
+        latest: dict[int, Vote] = {}
+        for vote in self.votes_for(item_id):
+            current = latest.get(vote.user_id)
+            if current is None or vote.update_id > current.update_id:
+                latest[vote.user_id] = vote
+        for vote in latest.values():
+            if vote.action in counts:
+                counts[vote.action] += 1
+        return counts
+
+    def vote_totals(self) -> dict:
+        """{item_id: vote_counts(item_id)} for every item with at least one vote."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT item_id FROM votes ORDER BY item_id ASC"
+        ).fetchall()
+        return {row[0]: self.vote_counts(row[0]) for row in rows}
 
     def close(self) -> None:
         if self._conn is not None:

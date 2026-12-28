@@ -97,7 +97,62 @@ def parse_update(update, allowed_users) -> Optional[Vote]:
     On success return Vote(update_id, user_id=<sender id>, item_id=<int of the item id>,
     action=<action>).
     """
-    raise NotImplementedError
+    # 1. update_id must be a valid int >= 0 (bool excluded).
+    if not isinstance(update, dict) or "update_id" not in update:
+        raise VoteError("malformed")
+    update_id = update["update_id"]
+    if isinstance(update_id, bool) or not isinstance(update_id, int) or update_id < 0:
+        raise VoteError("malformed")
+
+    # 2. Not a callback query -> not a vote.
+    if "callback_query" not in update:
+        return None
+
+    # 3. callback_query / from / data shape.
+    query = update["callback_query"]
+    if not isinstance(query, dict):
+        raise VoteError("malformed")
+    sender = query.get("from")
+    if not isinstance(sender, dict):
+        raise VoteError("malformed")
+    user_id = sender.get("id")
+    if isinstance(user_id, bool) or not isinstance(user_id, int):
+        raise VoteError("malformed")
+    data = query.get("data")
+    if not isinstance(data, str):
+        raise VoteError("malformed")
+
+    # 4. Bot or not allowed.
+    if sender.get("is_bot") is True or user_id not in allowed_users:
+        raise VoteError("foreign_user")
+
+    # 5. Size limit in UTF-8 bytes.
+    if len(data.encode("utf-8")) > MAX_DATA_BYTES:
+        raise VoteError("bad_data")
+
+    # 6. Must be our prefix.
+    if not data.startswith(PREFIX):
+        raise VoteError("foreign_data")
+
+    # 7. Exactly one ":" after the prefix.
+    rest = data[len(PREFIX):]
+    if rest.count(":") != 1:
+        raise VoteError("bad_data")
+    item_part, action = rest.split(":")
+
+    # 8. Item id: 1-12 ASCII digits, no leading zero.
+    if (
+        not 1 <= len(item_part) <= 12
+        or item_part[0] == "0"
+        or any(c < "0" or c > "9" for c in item_part)
+    ):
+        raise VoteError("bad_item")
+
+    # 9. Action.
+    if action not in ACTIONS:
+        raise VoteError("bad_action")
+
+    return Vote(update_id=update_id, user_id=user_id, item_id=int(item_part), action=action)
 
 
 def process_updates(store, updates: list, allowed_users) -> dict:
@@ -119,4 +174,40 @@ def process_updates(store, updates: list, allowed_users) -> dict:
     (ignored, rejected, unknown item or duplicate), so that Telegram does not send them
     again; it is None when no update has a valid update_id.
     """
-    raise NotImplementedError
+    stored = 0
+    duplicate = 0
+    ignored = 0
+    rejected: dict = {}
+    largest_valid = None
+
+    for update in updates:
+        # Track next_offset independently of the outcome of parse_update.
+        if isinstance(update, dict) and "update_id" in update:
+            uid = update["update_id"]
+            if not isinstance(uid, bool) and isinstance(uid, int) and uid >= 0:
+                if largest_valid is None or uid > largest_valid:
+                    largest_valid = uid
+
+        try:
+            vote = parse_update(update, allowed_users)
+        except VoteError as exc:
+            rejected[exc.reason] = rejected.get(exc.reason, 0) + 1
+            continue
+        if vote is None:
+            ignored += 1
+            continue
+        if store.get(vote.item_id) is None:
+            rejected["unknown_item"] = rejected.get("unknown_item", 0) + 1
+            continue
+        if store.add_vote(vote):
+            stored += 1
+        else:
+            duplicate += 1
+
+    return {
+        "stored": stored,
+        "duplicate": duplicate,
+        "ignored": ignored,
+        "rejected": rejected,
+        "next_offset": None if largest_valid is None else largest_valid + 1,
+    }
