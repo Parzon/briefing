@@ -127,6 +127,156 @@ class Score:
     avoided: tuple = ()
 
 
+def _collapse_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", text.strip())
+
+
+def _strip_comments(text: str) -> str:
+    out = []
+    i = 0
+    while True:
+        start = text.find("<!--", i)
+        if start == -1:
+            out.append(text[i:])
+            break
+        out.append(text[i:start])
+        end = text.find("-->", start + 4)
+        if end == -1:
+            out.append("\n" * text[start:].count("\n"))
+            break
+        out.append("\n" * text[start:end + 3].count("\n"))
+        i = end + 3
+    return "".join(out)
+
+
+def _extract_weight(text: str, lineno: int):
+    """Return (rest, weight, has_suffix). Raise InterestsError for a malformed suffix."""
+    if not text.endswith(")"):
+        return text, 1.0, False
+    open_idx = text.rfind("(")
+    if open_idx == -1 or open_idx + 1 >= len(text) or text[open_idx + 1] not in "xX":
+        return text, 1.0, False
+    inner_chars = text[open_idx + 2:-1]
+    for ch in inner_chars:
+        if ch in "0123456789.+-" or ch.isspace():
+            continue
+        return text, 1.0, False
+    inner = inner_chars.strip()
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", inner):
+        raise InterestsError(lineno, f"invalid weight '({text[open_idx + 1: -1]})'")
+    value = float(inner)
+    if value <= 0:
+        raise InterestsError(lineno, f"invalid weight '({text[open_idx + 1: -1]})'")
+    return text[:open_idx], value, True
+
+
+def _split_commas(text: str):
+    pieces = []
+    current = []
+    in_quotes = False
+    for ch in text:
+        if ch == '"':
+            in_quotes = not in_quotes
+            current.append(ch)
+        elif ch == "," and not in_quotes:
+            pieces.append("".join(current))
+            current = []
+        else:
+            current.append(ch)
+    pieces.append("".join(current))
+    return pieces
+
+
+def _word_tuple(text: str):
+    words = []
+    current = []
+    for ch in text.casefold():
+        if ch.isalnum():
+            current.append(ch)
+        elif current:
+            words.append("".join(current))
+            current = []
+    if current:
+        words.append("".join(current))
+    return tuple(words)
+
+
+def _phrase_key(text: str) -> str:
+    return _collapse_ws(text.casefold())
+
+
+class _Bucket:
+    __slots__ = ("name", "weight", "entries", "seen")
+
+    def __init__(self, name: str, weight: float):
+        self.name = name
+        self.weight = weight
+        self.entries = []
+        self.seen = {}
+
+
+def _add_entry(bucket: _Bucket, entry: Entry) -> None:
+    if entry.phrase:
+        key = (True, _phrase_key(entry.text))
+    else:
+        key = (False, _word_tuple(entry.text))
+    index = bucket.seen.get(key)
+    if index is None:
+        bucket.seen[key] = len(bucket.entries)
+        bucket.entries.append(entry)
+    elif entry.weight > bucket.entries[index].weight:
+        existing = bucket.entries[index]
+        bucket.entries[index] = Entry(existing.text, existing.phrase, entry.weight)
+
+
+def _keyword_matches(entry_words, text_words) -> bool:
+    if not entry_words or len(entry_words) > len(text_words):
+        return False
+    wanted = tuple(entry_words)
+    for i in range(len(text_words) - len(entry_words) + 1):
+        if tuple(text_words[i:i + len(entry_words)]) == wanted:
+            return True
+    return False
+
+
+def _phrase_matches(key: str, prepared: str) -> bool:
+    if not key:
+        return False
+    start = 0
+    while True:
+        idx = prepared.find(key, start)
+        if idx == -1:
+            return False
+        before_ok = idx == 0 or not prepared[idx - 1].isalnum()
+        after = idx + len(key)
+        after_ok = after >= len(prepared) or not prepared[after].isalnum()
+        if before_ok and after_ok:
+            return True
+        start = idx + 1
+
+
+def _score_entries(entries, topic_weight, title_words, title_prepared,
+                   summary_words, summary_prepared):
+    total = 0.0
+    matched = []
+    for entry in entries:
+        if entry.phrase:
+            key = _phrase_key(entry.text)
+            in_title = _phrase_matches(key, title_prepared)
+            in_summary = _phrase_matches(key, summary_prepared) if not in_title else False
+        else:
+            words = _word_tuple(entry.text)
+            in_title = _keyword_matches(words, title_words)
+            in_summary = _keyword_matches(words, summary_words) if not in_title else False
+        if in_title:
+            total += TITLE_WEIGHT * entry.weight * topic_weight
+            matched.append(entry.text)
+        elif in_summary:
+            total += SUMMARY_WEIGHT * entry.weight * topic_weight
+            matched.append(entry.text)
+    return total, tuple(matched)
+
+
 def parse_interests(text: str) -> Profile:
     """Parse an interests.md text into a Profile, following the rules in the module docstring.
 
@@ -137,7 +287,76 @@ def parse_interests(text: str) -> Profile:
                                       Entry("function calling", True, 3.0))),),
         avoid=None)
     """
-    raise NotImplementedError
+    cleaned = _strip_comments(text)
+    buckets = []
+    by_name = {}
+    avoid_bucket = None
+    current = None
+
+    for lineno, raw_line in enumerate(cleaned.splitlines(), 1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            rest = line.lstrip("#")
+            rest, weight, has_weight = _extract_weight(rest, lineno)
+            name = _collapse_ws(rest)
+            if not name:
+                raise InterestsError(lineno, "empty heading")
+            if name.casefold() == "avoid":
+                if avoid_bucket is None:
+                    avoid_bucket = _Bucket(name, weight if has_weight else 1.0)
+                elif has_weight:
+                    avoid_bucket.weight = weight
+                current = avoid_bucket
+            else:
+                key = name.casefold()
+                if key in by_name:
+                    bucket = by_name[key]
+                    if has_weight:
+                        bucket.weight = weight
+                else:
+                    bucket = _Bucket(name, weight if has_weight else 1.0)
+                    by_name[key] = bucket
+                    buckets.append(bucket)
+                current = bucket
+            continue
+        if line == "-" or line == "*" or (line[0] in "-*" and len(line) > 1 and line[1].isspace()):
+            if current is None:
+                raise InterestsError(lineno, "bullet before any heading")
+            content = line[1:].strip()
+            content, weight, _has_weight = _extract_weight(content, lineno)
+            entries = []
+            for raw_piece in _split_commas(content):
+                piece = raw_piece.strip()
+                if not piece:
+                    continue
+                if len(piece) >= 2 and piece[0] == '"' and piece[-1] == '"' and piece.count('"') == 2:
+                    entry_text = _collapse_ws(piece[1:-1])
+                    if not entry_text:
+                        raise InterestsError(lineno, "empty phrase")
+                    entries.append(Entry(entry_text, True, weight))
+                elif '"' in piece:
+                    raise InterestsError(lineno, "malformed quoted phrase")
+                else:
+                    entry_text = _collapse_ws(piece)
+                    if not any(ch.isalnum() for ch in entry_text):
+                        raise InterestsError(lineno, "keyword has no word character")
+                    entries.append(Entry(entry_text, False, weight))
+            if not entries:
+                raise InterestsError(lineno, "bullet gives no entry")
+            for entry in entries:
+                _add_entry(current, entry)
+            continue
+        # Prose and other lines are ignored.
+
+    topics = tuple(
+        Topic(bucket.name, bucket.weight, tuple(bucket.entries)) for bucket in buckets
+    )
+    avoid = None
+    if avoid_bucket is not None:
+        avoid = Topic(avoid_bucket.name, avoid_bucket.weight, tuple(avoid_bucket.entries))
+    return Profile(topics=topics, avoid=avoid)
 
 
 def score(item: Item, profile: Profile) -> Score:
@@ -165,4 +384,38 @@ def score(item: Item, profile: Profile) -> Score:
     Score(total=24.0, topics={"Agents": 24.0}, penalty=0.0,
           matched={"Agents": ("tool use", "function calling")}, avoided=()).
     """
-    raise NotImplementedError
+    title = item.title or ""
+    summary = item.summary or ""
+    title_words = _word_tuple(title)
+    summary_words = _word_tuple(summary)
+    title_prepared = re.sub(r"\s+", " ", title.casefold())
+    summary_prepared = re.sub(r"\s+", " ", summary.casefold())
+
+    topics = {}
+    matched = {}
+    topic_total = 0.0
+    for topic in profile.topics:
+        value, texts = _score_entries(
+            topic.entries, topic.weight,
+            title_words, title_prepared, summary_words, summary_prepared,
+        )
+        topics[topic.name] = value
+        topic_total += value
+        if texts:
+            matched[topic.name] = texts
+
+    penalty = 0.0
+    avoided = ()
+    if profile.avoid is not None:
+        penalty, avoided = _score_entries(
+            profile.avoid.entries, profile.avoid.weight,
+            title_words, title_prepared, summary_words, summary_prepared,
+        )
+
+    return Score(
+        total=topic_total - penalty,
+        topics=topics,
+        penalty=penalty,
+        matched=matched,
+        avoided=avoided,
+    )
