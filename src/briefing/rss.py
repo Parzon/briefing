@@ -13,7 +13,7 @@ _ATOM_NS = "http://www.w3.org/2005/Atom"
 _TAG_RE = re.compile(r"<[^>]*>")
 
 
-def clean_text(text) -> str:
+def clean_text(text: str | None) -> str:
     """Make feed text plain: replace every HTML tag (anything from "<" to the next ">") with one
     space, then turn HTML entities into characters (html.unescape), then collapse every run of
     whitespace to one space and strip. None gives "".
@@ -27,7 +27,7 @@ def clean_text(text) -> str:
     return " ".join(text.split())
 
 
-def _text(element) -> str:
+def _text(element: ET.Element | None) -> str:
     if element is None:
         return ""
     return "".join(element.itertext())
@@ -37,7 +37,13 @@ def _q(tag: str) -> str:
     return f"{{{_ATOM_NS}}}{tag}"
 
 
-def _parse_rfc822(text: str):
+def _to_utc(parsed: datetime) -> datetime:
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _parse_rfc822(text: str) -> datetime | None:
     text = text.strip()
     if not text:
         return None
@@ -45,14 +51,10 @@ def _parse_rfc822(text: str):
         parsed = parsedate_to_datetime(text)
     except (ValueError, TypeError, OverflowError):
         return None
-    if parsed is None:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC)
+    return _to_utc(parsed)
 
 
-def _parse_iso8601(text: str):
+def _parse_iso8601(text: str) -> datetime | None:
     text = text.strip()
     if not text:
         return None
@@ -62,9 +64,7 @@ def _parse_iso8601(text: str):
         parsed = datetime.fromisoformat(text)
     except (ValueError, TypeError, OverflowError):
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC)
+    return _to_utc(parsed)
 
 
 def _resolve_url(url: str, feed_url: str) -> str:
@@ -74,98 +74,116 @@ def _resolve_url(url: str, feed_url: str) -> str:
     return url
 
 
-def _parse_rss(root, feed_url: str) -> list[Item]:
+def _claim_url(url: str, feed_url: str, seen: set[str]) -> str | None:
+    resolved = _resolve_url(url, feed_url)
+    if not resolved or resolved in seen:
+        return None
+    seen.add(resolved)
+    return resolved
+
+
+def _guid_text(guid_el: ET.Element | None) -> str:
+    return _text(guid_el).strip()
+
+
+def _guid_is_perma_link(guid_el: ET.Element | None) -> bool:
+    is_perma = guid_el.get("isPermaLink", "") if guid_el is not None else ""
+    return is_perma.strip().lower() != "false"
+
+
+def _rss_url_and_id(item_el: ET.Element) -> tuple[str, str]:
+    link_text = _text(item_el.find("link")).strip()
+    guid_el = item_el.find("guid")
+    external_id = _guid_text(guid_el)
+    if link_text:
+        return link_text, external_id
+    if external_id and _guid_is_perma_link(guid_el):
+        return external_id, external_id
+    return "", external_id
+
+
+def _rss_item(item_el: ET.Element, feed_url: str, seen: set[str]) -> Item | None:
+    title = clean_text(_text(item_el.find("title")))
+    if not title:
+        return None
+    url, external_id = _rss_url_and_id(item_el)
+    if not url:
+        return None
+    resolved_url = _claim_url(url, feed_url, seen)
+    if resolved_url is None:
+        return None
+    return Item(
+        source="rss",
+        url=resolved_url,
+        title=title,
+        summary=clean_text(_text(item_el.find("description"))),
+        published=_parse_rfc822(_text(item_el.find("pubDate"))),
+        external_id=external_id,
+    )
+
+
+def _parse_rss(root: ET.Element, feed_url: str) -> list[Item]:
     items: list[Item] = []
     seen: set[str] = set()
     for item_el in root.findall("channel/item"):
-        title = clean_text(_text(item_el.find("title")))
-        if not title:
-            continue
-
-        link_text = _text(item_el.find("link")).strip()
-        guid_el = item_el.find("guid")
-        guid_text = _text(guid_el).strip() if guid_el is not None else ""
-        external_id = guid_text
-
-        url = ""
-        if link_text:
-            url = link_text
-        elif guid_text:
-            is_perma = guid_el.get("isPermaLink", "") if guid_el is not None else ""
-            if is_perma.strip().lower() != "false":
-                url = guid_text
-        if not url:
-            continue
-
-        url = _resolve_url(url, feed_url)
-        if not url or url in seen:
-            continue
-        seen.add(url)
-
-        summary = clean_text(_text(item_el.find("description")))
-        published = _parse_rfc822(_text(item_el.find("pubDate")))
-
-        items.append(
-            Item(
-                source="rss",
-                url=url,
-                title=title,
-                summary=summary,
-                published=published,
-                external_id=external_id,
-            )
-        )
+        item = _rss_item(item_el, feed_url, seen)
+        if item is not None:
+            items.append(item)
     return items
 
 
-def _parse_atom(root, feed_url: str) -> list[Item]:
+def _atom_url(entry: ET.Element) -> str:
+    for link_el in entry.findall(_q("link")):
+        rel = link_el.get("rel")
+        if rel is not None and rel != "alternate":
+            continue
+        href = (link_el.get("href") or "").strip()
+        if href:
+            return href
+    return ""
+
+
+def _atom_summary(entry: ET.Element) -> str:
+    summary = clean_text(_text(entry.find(_q("summary"))))
+    if summary:
+        return summary
+    return clean_text(_text(entry.find(_q("content"))))
+
+
+def _atom_published(entry: ET.Element) -> datetime | None:
+    published_text = _text(entry.find(_q("published")))
+    if published_text.strip():
+        return _parse_iso8601(published_text)
+    return _parse_iso8601(_text(entry.find(_q("updated"))))
+
+
+def _atom_item(entry: ET.Element, feed_url: str, seen: set[str]) -> Item | None:
+    title = clean_text(_text(entry.find(_q("title"))))
+    if not title:
+        return None
+    url = _atom_url(entry)
+    if not url:
+        return None
+    resolved_url = _claim_url(url, feed_url, seen)
+    if resolved_url is None:
+        return None
+    return Item(
+        source="rss",
+        url=resolved_url,
+        title=title,
+        summary=_atom_summary(entry),
+        published=_atom_published(entry),
+        external_id=_text(entry.find(_q("id"))).strip(),
+    )
+
+
+def _parse_atom(root: ET.Element, feed_url: str) -> list[Item]:
     items: list[Item] = []
     seen: set[str] = set()
     for entry in root.findall(_q("entry")):
-        title = clean_text(_text(entry.find(_q("title"))))
-        if not title:
-            continue
-
-        url = ""
-        for link_el in entry.findall(_q("link")):
-            rel = link_el.get("rel")
-            if rel is not None and rel != "alternate":
-                continue
-            href = (link_el.get("href") or "").strip()
-            if href:
-                url = href
-                break
-        if not url:
-            continue
-
-        url = _resolve_url(url, feed_url)
-        if not url or url in seen:
-            continue
-        seen.add(url)
-
-        summary = clean_text(_text(entry.find(_q("summary"))))
-        if not summary:
-            summary = clean_text(_text(entry.find(_q("content"))))
-
-        published_el = entry.find(_q("published"))
-        published_text = _text(published_el) if published_el is not None else ""
-        if published_text.strip():
-            published = _parse_iso8601(published_text)
-        else:
-            published = _parse_iso8601(_text(entry.find(_q("updated"))))
-
-        external_id = _text(entry.find(_q("id"))).strip()
-
-        items.append(
-            Item(
-                source="rss",
-                url=url,
-                title=title,
-                summary=summary,
-                published=published,
-                external_id=external_id,
-            )
-        )
+        item = _atom_item(entry, feed_url, seen)
+        if item is not None:
+            items.append(item)
     return items
 
 
