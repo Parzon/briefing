@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from briefing.models import Item
+from briefing.votes import ACTIONS, Vote
 
 
 def _encode(dt: Optional[datetime]) -> Optional[str]:
@@ -63,6 +64,45 @@ class Store:
         if "tags" not in columns:
             self._conn.execute(
                 "ALTER TABLE items ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'"
+            )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS votes (
+                update_id INTEGER PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                item_id INTEGER NOT NULL,
+                action TEXT NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS story_assignments (
+                item_id INTEGER PRIMARY KEY,
+                story_id INTEGER NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS story_meta (
+                key TEXT PRIMARY KEY,
+                value INTEGER NOT NULL
+            )
+            """
+        )
+        if (
+            self._conn.execute(
+                "SELECT value FROM story_meta WHERE key = 'next_story_id'"
+            ).fetchone()
+            is None
+        ):
+            max_id = self._conn.execute(
+                "SELECT COALESCE(MAX(story_id), 0) FROM story_assignments"
+            ).fetchone()[0]
+            self._conn.execute(
+                "INSERT INTO story_meta (key, value) VALUES ('next_story_id', ?)",
+                (max_id + 1,),
             )
         self._conn.commit()
 
@@ -138,6 +178,128 @@ class Store:
 
     def count(self) -> int:
         return self._conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+
+    def add_vote(self, vote: Vote) -> bool:
+        """Store the vote and return True; return False if update_id is already stored.
+
+        Raises ValueError if vote.item_id is not a stored item (checked first).
+        """
+        if self._conn.execute(
+            "SELECT 1 FROM items WHERE id = ?", (vote.item_id,)
+        ).fetchone() is None:
+            raise ValueError(f"unknown item id: {vote.item_id!r}")
+        try:
+            self._conn.execute(
+                "INSERT INTO votes (update_id, user_id, item_id, action)"
+                " VALUES (?, ?, ?, ?)",
+                (vote.update_id, vote.user_id, vote.item_id, vote.action),
+            )
+        except sqlite3.IntegrityError:
+            self._conn.rollback()
+            return False
+        self._conn.commit()
+        return True
+
+    def votes_for(self, item_id: int) -> list[Vote]:
+        """Every stored vote on the item, ordered by update_id ascending."""
+        rows = self._conn.execute(
+            "SELECT update_id, user_id, item_id, action FROM votes"
+            " WHERE item_id = ? ORDER BY update_id ASC",
+            (item_id,),
+        ).fetchall()
+        return [
+            Vote(update_id=row[0], user_id=row[1], item_id=row[2], action=row[3])
+            for row in rows
+        ]
+
+    def vote_counts(self, item_id: int) -> dict:
+        """Counts per action, each user counted once by their latest vote."""
+        counts = {action: 0 for action in ACTIONS}
+        latest: dict[int, Vote] = {}
+        for vote in self.votes_for(item_id):
+            current = latest.get(vote.user_id)
+            if current is None or vote.update_id > current.update_id:
+                latest[vote.user_id] = vote
+        for vote in latest.values():
+            if vote.action in counts:
+                counts[vote.action] += 1
+        return counts
+
+    def vote_totals(self) -> dict:
+        """{item_id: vote_counts(item_id)} for every item with at least one vote."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT item_id FROM votes ORDER BY item_id ASC"
+        ).fetchall()
+        return {row[0]: self.vote_counts(row[0]) for row in rows}
+
+    def story_of(self, item_id: int) -> Optional[int]:
+        """The id of the story the item belongs to, or None."""
+        row = self._conn.execute(
+            "SELECT story_id FROM story_assignments WHERE item_id = ?", (item_id,)
+        ).fetchone()
+        return row[0] if row is not None else None
+
+    def stories(self) -> dict:
+        """{story id: [member item ids, ascending]} for every non-empty story."""
+        rows = self._conn.execute(
+            "SELECT story_id, item_id FROM story_assignments"
+            " ORDER BY story_id ASC, item_id ASC"
+        ).fetchall()
+        result: dict[int, list[int]] = {}
+        for story_id, item_id in rows:
+            result.setdefault(story_id, []).append(item_id)
+        return result
+
+    def story_items(self, story_id: int) -> list[Item]:
+        """Member items, oldest `published` first, ties by id ascending."""
+        rows = self._conn.execute(
+            f"SELECT {self._COLUMNS} FROM items"
+            " JOIN story_assignments ON story_assignments.item_id = items.id"
+            " WHERE story_assignments.story_id = ?"
+            " ORDER BY (items.published IS NULL) ASC, items.published ASC, items.id ASC",
+            (story_id,),
+        ).fetchall()
+        return [self._to_item(row) for row in rows]
+
+    def story_assignments(self) -> dict:
+        """{item id: story id} for every assigned item."""
+        rows = self._conn.execute(
+            "SELECT item_id, story_id FROM story_assignments ORDER BY item_id ASC"
+        ).fetchall()
+        return {row[0]: row[1] for row in rows}
+
+    def next_story_id(self) -> int:
+        """The next story id to use; ids are never reused."""
+        row = self._conn.execute(
+            "SELECT value FROM story_meta WHERE key = 'next_story_id'"
+        ).fetchone()
+        if row is not None:
+            return row[0]
+        return self._conn.execute(
+            "SELECT COALESCE(MAX(story_id), 0) + 1 FROM story_assignments"
+        ).fetchone()[0]
+
+    def set_story_assignments(self, assignments, next_story_id=None) -> None:
+        """Store item->story assignments in one transaction, optionally the next id."""
+        if not assignments and next_story_id is None:
+            return
+        try:
+            if assignments:
+                self._conn.executemany(
+                    "INSERT OR REPLACE INTO story_assignments (item_id, story_id)"
+                    " VALUES (?, ?)",
+                    list(assignments.items()),
+                )
+            if next_story_id is not None:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO story_meta (key, value)"
+                    " VALUES ('next_story_id', ?)",
+                    (next_story_id,),
+                )
+            self._conn.commit()
+        except Exception:
+            self._conn.rollback()
+            raise
 
     def close(self) -> None:
         if self._conn is not None:
