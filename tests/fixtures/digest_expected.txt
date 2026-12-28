@@ -1,0 +1,11 @@
+Briefing 2026-12-28
+
+1. Small Models, Strict Rules (arxiv, score 8.5)
+   A study of tool calling in small models.
+   Why: Direct match for small models.
+   https://arxiv.org/abs/2612.01234
+
+2. Show HN: A tiny tutor model (hn, score 6.0)
+   A hobby project that distils a tutor.
+   Why: Tutoring and small models.
+   https://example.com/tutor
