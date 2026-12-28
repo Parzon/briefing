@@ -46,7 +46,7 @@ def escape_text(text: str) -> str:
     All other characters, including letters outside ASCII, emoji, "<", "&", "'", '"', ",", ":", "/",
     "?", "%" and "@", are left alone.
     """
-    raise NotImplementedError
+    return "".join("\\" + ch if ch in SPECIAL else ch for ch in text)
 
 
 def escape_url(url: str) -> str:
@@ -54,7 +54,7 @@ def escape_url(url: str) -> str:
 
     As a Python string literal: escape_url("https://e.example/a_(b)") == "https://e.example/a_(b\\\\)"
     """
-    raise NotImplementedError
+    return "".join("\\" + ch if ch in ")\\" else ch for ch in url)
 
 
 def clean(text: str) -> str:
@@ -68,18 +68,30 @@ def clean(text: str) -> str:
     3. Runs of spaces become one space and leading and trailing spaces are removed.
     clean("  Big\\n\\tnews\\x00!\\u202e ") == "Big news!"
     """
-    raise NotImplementedError
+    chars = []
+    for ch in text:
+        if ch.isspace():
+            chars.append(" ")
+        elif ord(ch) <= 31 or 127 <= ord(ch) <= 159 or ch in BIDI_CONTROLS:
+            continue
+        else:
+            chars.append(ch)
+    return " ".join("".join(chars).split())
 
 
 def shorten(text: str, limit: int) -> str:
     """Text of at most `limit` characters (code points): unchanged when it fits, otherwise its first
     limit - 1 characters followed by "…" (U+2026). shorten("abcdef", 4) == "abc…"."""
-    raise NotImplementedError
+    if len(text) <= limit:
+        return text
+    if limit <= 0:
+        return ""
+    return text[: limit - 1] + ELLIPSIS
 
 
 def utf16_len(text: str) -> int:
     """Length in UTF-16 code units, as Telegram counts: utf16_len("a\U0001F680") == 3."""
-    raise NotImplementedError
+    return sum(2 if ord(ch) > 0xFFFF else 1 for ch in text)
 
 
 def safe_url(url: str) -> Optional[str]:
@@ -92,7 +104,21 @@ def safe_url(url: str) -> Optional[str]:
     lower-cased); or has an empty network location (netloc). Otherwise the stripped URL is
     returned unchanged (no case changes, no normalisation).
     """
-    raise NotImplementedError
+    stripped = url.strip()
+    if not stripped or len(stripped) > MAX_URL:
+        return None
+    for ch in stripped:
+        if ch.isspace() or ord(ch) <= 31 or 127 <= ord(ch) <= 159 or ch in BIDI_CONTROLS:
+            return None
+    try:
+        parts = urlsplit(stripped)
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https"):
+        return None
+    if not parts.netloc:
+        return None
+    return stripped
 
 
 def callback_data(action: str, item: Item) -> str:
@@ -104,7 +130,50 @@ def callback_data(action: str, item: Item) -> str:
     hashlib.sha256(key.encode("utf-8")).hexdigest().
     callback_data("up", Item(source="hn", url="https://x.example/", title="t", id=7)) == "up|id:7"
     """
-    raise NotImplementedError
+    key = f"id:{item.id}" if item.id is not None else "u:" + item.url
+    data = action + "|" + key
+    if len(data.encode("utf-8")) <= MAX_CALLBACK_BYTES:
+        return data
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    return action + "|h:" + digest[:32]
+
+
+def _render_entry(entry: dict, number: int, truncated_prefix=None) -> str:
+    item = entry["item"]
+    title = shorten(clean(item.title), LIMITS["title"])
+    if not title:
+        title = "(untitled)"
+    source = shorten(clean(item.source), LIMITS["source"])
+    tags = shorten(clean(", ".join(item.tags)), LIMITS["tags"])
+    reason = shorten(clean(entry["reason"]), LIMITS["reason"])
+    url = safe_url(item.url)
+    if url is not None:
+        link = "[" + escape_text(title) + "](" + escape_url(url) + ")"
+    else:
+        link = escape_text(title)
+    first = (
+        f"{number}\\. {link} \\({escape_text(source)}, score "
+        f"{escape_text(f'{entry['score']:.1f}')}\\)"
+    )
+    if tags:
+        first += f" \\[{escape_text(tags)}\\]"
+    lines = [first]
+    if truncated_prefix is not None:
+        lines.append(escape_text(truncated_prefix) + ELLIPSIS)
+    else:
+        summary = clean(entry["summary"])
+        if summary:
+            lines.append(escape_text(summary))
+    if reason:
+        lines.append("_Why:_ " + escape_text(reason))
+    return "\n".join(lines)
+
+
+def _header(k: int, date: datetime.date) -> str:
+    header = "*" + escape_text(f"Briefing {date.isoformat()}") + "*"
+    if k >= 2:
+        header += f" \\(part {k}\\)"
+    return header
 
 
 def render_entry(entry: dict, number: int) -> str:
@@ -126,7 +195,7 @@ def render_entry(entry: dict, number: int) -> str:
       out when the summary is empty; the "_Why:_ " line is left out when the reason is empty.
     - Every field is passed through escape_text (the url through escape_url) exactly once.
     """
-    raise NotImplementedError
+    return _render_entry(entry, number)
 
 
 def render_messages(entries: list[dict], date: datetime.date) -> list[dict]:
@@ -161,4 +230,69 @@ def render_messages(entries: list[dict], date: datetime.date) -> list[dict]:
     "reply_markup" key, whose text is the header, two newlines, and the raw text No items today\\.
     (one backslash before the final period).
     """
-    raise NotImplementedError
+    if not entries:
+        return [{"text": _header(1, date) + "\n\nNo items today\\.", "parse_mode": "MarkdownV2"}]
+
+    results: list[dict] = []
+    current: list[tuple[int, dict, str]] = []
+
+    def flush() -> None:
+        if not current:
+            return
+        header = _header(len(results) + 1, date)
+        text = header + "\n\n" + "\n\n".join(rendered for _, _, rendered in current)
+        rows = [
+            [
+                {"text": f"{number} {label}", "callback_data": callback_data(action, entry["item"])}
+                for action, label in BUTTONS
+            ]
+            for number, entry, _ in current
+        ]
+        results.append(
+            {
+                "text": text,
+                "parse_mode": "MarkdownV2",
+                "reply_markup": {"inline_keyboard": rows},
+            }
+        )
+        current.clear()
+
+    def truncated_render(entry: dict, number: int, header: str) -> str:
+        cleaned_summary = clean(entry["summary"])
+        lo, hi, best = 0, len(cleaned_summary), 0
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            candidate = _render_entry(entry, number, truncated_prefix=cleaned_summary[:mid])
+            if utf16_len(header + "\n\n" + candidate) <= MAX_MESSAGE:
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return _render_entry(entry, number, truncated_prefix=cleaned_summary[:best])
+
+    for number, entry in enumerate(entries, start=1):
+        while True:
+            if not current:
+                header = _header(len(results) + 1, date)
+                rendered = _render_entry(entry, number)
+                if utf16_len(header + "\n\n" + rendered) <= MAX_MESSAGE:
+                    current.append((number, entry, rendered))
+                    break
+                current.append((number, entry, truncated_render(entry, number, header)))
+                flush()
+                break
+            if len(current) >= MAX_ENTRIES_PER_MESSAGE:
+                flush()
+                continue
+            header = _header(len(results) + 1, date)
+            rendered = _render_entry(entry, number)
+            tentative = header + "\n\n" + "\n\n".join(
+                [r for _, _, r in current] + [rendered]
+            )
+            if utf16_len(tentative) <= MAX_MESSAGE:
+                current.append((number, entry, rendered))
+                break
+            flush()
+    if current:
+        flush()
+    return results
