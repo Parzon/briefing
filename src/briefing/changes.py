@@ -131,6 +131,106 @@ VOLATILE = [
 ]
 
 
+def _clean_block_text(text: str) -> str:
+    cleaned: list[str] = []
+    for ch in text:
+        if ch.isspace():
+            if cleaned and cleaned[-1] != " ":
+                cleaned.append(" ")
+        else:
+            cleaned.append(ch)
+    if cleaned and cleaned[-1] == " ":
+        cleaned.pop()
+    return "".join(cleaned)
+
+
+def _aria_hidden_hides(value: str | None) -> bool:
+    return value is not None and value.strip().lower() == "true"
+
+
+def _role_hides(value: str | None) -> bool:
+    return value is not None and value.strip().lower() in SKIP_ROLES
+
+
+def _class_hides(value: str | None) -> bool:
+    return value is not None and any(token.lower() in SKIP_CLASSES for token in value.split())
+
+
+def _style_hides(value: str | None) -> bool:
+    if value is None:
+        return False
+    compact = "".join(ch for ch in value.lower() if not ch.isspace())
+    return "display:none" in compact or "visibility:hidden" in compact
+
+
+def _attribute_hides(name: str, value: str | None) -> bool:
+    if name == "hidden":
+        return True
+    if name == "aria-hidden":
+        return _aria_hidden_hides(value)
+    if name == "role":
+        return _role_hides(value)
+    if name == "class":
+        return _class_hides(value)
+    if name == "style":
+        return _style_hides(value)
+    return False
+
+
+def _is_hidden(tag: str, attrs: list[tuple[str, str | None]]) -> bool:
+    return tag in SKIP_TAGS or any(_attribute_hides(name, value) for name, value in attrs)
+
+
+class _BlockParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.blocks: list[str] = []
+        self._pieces: list[str] = []
+        self._stack: list[tuple[str, bool]] = []
+
+    def _flush(self) -> None:
+        if not self._pieces:
+            return
+        text = "".join(self._pieces)
+        self._pieces = []
+        block = _clean_block_text(text)
+        if block:
+            self.blocks.append(block)
+
+    def _pop_auto_closed_element(self, tag: str) -> None:
+        if tag in AUTO_CLOSE and self._stack and self._stack[-1][0] == tag:
+            self._stack.pop()
+
+    def _push_element(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag not in VOID_TAGS:
+            self._stack.append((tag, _is_hidden(tag, attrs)))
+
+    def _close_open_element(self, tag: str) -> None:
+        for i in range(len(self._stack) - 1, -1, -1):
+            if self._stack[i][0] == tag:
+                del self._stack[i:]
+                break
+
+    def _inside_hidden_element(self) -> bool:
+        return any(hidden for _, hidden in self._stack)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._pop_auto_closed_element(tag)
+        if tag in BLOCK_TAGS:
+            self._flush()
+        self._push_element(tag, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in BLOCK_TAGS:
+            self._flush()
+        self._close_open_element(tag)
+
+    def handle_data(self, data: str) -> None:
+        if self._inside_hidden_element():
+            return
+        self._pieces.append(data)
+
+
 def html_blocks(html: str) -> list[str]:
     """The visible text of the page as a list of blocks, in document order.
 
@@ -172,73 +272,7 @@ def html_blocks(html: str) -> list[str]:
     Repeated blocks are all kept.
     """
 
-    class _Parser(HTMLParser):
-        def __init__(self):
-            super().__init__(convert_charrefs=True)
-            self.blocks: list[str] = []
-            self._pieces: list[str] = []
-            self._stack: list[tuple[str, bool]] = []
-
-        def _flush(self):
-            if not self._pieces:
-                return
-            text = "".join(self._pieces)
-            self._pieces = []
-            cleaned: list[str] = []
-            for ch in text:
-                if ch.isspace():
-                    if cleaned and cleaned[-1] != " ":
-                        cleaned.append(" ")
-                else:
-                    cleaned.append(ch)
-            if cleaned and cleaned[-1] == " ":
-                cleaned.pop()
-            block = "".join(cleaned)
-            if block:
-                self.blocks.append(block)
-
-        @staticmethod
-        def _is_hidden(tag: str, attrs) -> bool:
-            if tag in SKIP_TAGS:
-                return True
-            for name, value in attrs:
-                if name == "hidden":
-                    return True
-                if name == "aria-hidden" and value is not None and value.strip().lower() == "true":
-                    return True
-                if name == "role" and value is not None and value.strip().lower() in SKIP_ROLES:
-                    return True
-                if name == "class" and value is not None:
-                    if any(token.lower() in SKIP_CLASSES for token in value.split()):
-                        return True
-                if name == "style" and value is not None:
-                    compact = "".join(ch for ch in value.lower() if not ch.isspace())
-                    if "display:none" in compact or "visibility:hidden" in compact:
-                        return True
-            return False
-
-        def handle_starttag(self, tag, attrs):
-            if tag in AUTO_CLOSE and self._stack and self._stack[-1][0] == tag:
-                self._stack.pop()
-            if tag in BLOCK_TAGS:
-                self._flush()
-            if tag not in VOID_TAGS:
-                self._stack.append((tag, self._is_hidden(tag, attrs)))
-
-        def handle_endtag(self, tag):
-            if tag in BLOCK_TAGS:
-                self._flush()
-            for i in range(len(self._stack) - 1, -1, -1):
-                if self._stack[i][0] == tag:
-                    del self._stack[i:]
-                    break
-
-        def handle_data(self, data):
-            if any(hidden for _, hidden in self._stack):
-                return
-            self._pieces.append(data)
-
-    parser = _Parser()
+    parser = _BlockParser()
     parser.feed(html)
     parser.close()
     parser._flush()
@@ -260,6 +294,10 @@ def volatile_key(block: str) -> str:
     return text
 
 
+def _word_set(block: str) -> set[str]:
+    return set(volatile_key(block).lower().split())
+
+
 def similarity(a: str, b: str) -> float:
     """Jaccard similarity of the word sets of two blocks.
 
@@ -267,8 +305,8 @@ def similarity(a: str, b: str) -> float:
     Returns len(A & B) / len(A | B), or 0.0 when both sets are empty.
     similarity("Price: $10 per month", "price: $12 per month") == 3 / 5
     """
-    a_words = set(volatile_key(a).lower().split())
-    b_words = set(volatile_key(b).lower().split())
+    a_words = _word_set(a)
+    b_words = _word_set(b)
     union = a_words | b_words
     if not union:
         return 0.0
@@ -290,6 +328,89 @@ class Change:
     new_index: int | None
 
 
+def _group_indices_by_volatile_key(blocks: list[str]) -> dict[str, list[int]]:
+    grouped: dict[str, list[int]] = {}
+    for index, block in enumerate(blocks):
+        grouped.setdefault(volatile_key(block), []).append(index)
+    return grouped
+
+
+def _find_exact_matches(
+    old_by_key: dict[str, list[int]], new_by_key: dict[str, list[int]]
+) -> tuple[set[int], set[int]]:
+    matched_old: set[int] = set()
+    matched_new: set[int] = set()
+    for key, old_indices in old_by_key.items():
+        new_indices = new_by_key.get(key)
+        if not new_indices:
+            continue
+        for i, j in zip(old_indices, new_indices, strict=False):
+            matched_old.add(i)
+            matched_new.add(j)
+    return matched_old, matched_new
+
+
+def _unmatched_block_indices(block_count: int, matched: set[int]) -> list[int]:
+    return [index for index in range(block_count) if index not in matched]
+
+
+def _find_similarity_candidates(
+    old_blocks: list[str],
+    new_blocks: list[str],
+    unmatched_old: list[int],
+    unmatched_new: list[int],
+) -> list[tuple[float, int, int]]:
+    candidates: list[tuple[float, int, int]] = []
+    for i in unmatched_old:
+        for j in unmatched_new:
+            score = similarity(old_blocks[i], new_blocks[j])
+            if score >= 0.5:
+                candidates.append((score, i, j))
+    candidates.sort(key=lambda candidate: (-candidate[0], candidate[1], candidate[2]))
+    return candidates
+
+
+def _take_changed_pairs(
+    old_blocks: list[str],
+    new_blocks: list[str],
+    candidates: list[tuple[float, int, int]],
+) -> tuple[list[Change], set[int], set[int]]:
+    used_old: set[int] = set()
+    used_new: set[int] = set()
+    changed: list[Change] = []
+    for _score, i, j in candidates:
+        if i in used_old or j in used_new:
+            continue
+        used_old.add(i)
+        used_new.add(j)
+        changed.append(Change("changed", old_blocks[i], new_blocks[j], i, j))
+    return changed, used_old, used_new
+
+
+def _make_added_changes(new_blocks: list[str], unmatched_new: list[int], used_new: set[int]) -> list[Change]:
+    return [Change("added", None, new_blocks[j], None, j) for j in unmatched_new if j not in used_new]
+
+
+def _make_removed_changes(
+    old_blocks: list[str], unmatched_old: list[int], used_old: set[int]
+) -> list[Change]:
+    return [Change("removed", old_blocks[i], None, i, None) for i in unmatched_old if i not in used_old]
+
+
+def _new_index_sort_key(change: Change) -> int:
+    return change.new_index if change.new_index is not None else -1
+
+
+def _old_index_sort_key(change: Change) -> int:
+    return change.old_index if change.old_index is not None else -1
+
+
+def _order_changes(changed: list[Change], added: list[Change], removed: list[Change]) -> list[Change]:
+    result = sorted(changed + added, key=_new_index_sort_key)
+    result.extend(sorted(removed, key=_old_index_sort_key))
+    return result
+
+
 def compare(old_blocks: list[str], new_blocks: list[str]) -> list[Change]:
     """The differences between two lists of blocks.
 
@@ -308,50 +429,16 @@ def compare(old_blocks: list[str], new_blocks: list[str]) -> list[Change]:
     Order of the result: all "changed" and "added" changes sorted by new_index, then all
     "removed" changes sorted by old_index.
     """
-    old_by_key: dict[str, list[int]] = {}
-    for i, block in enumerate(old_blocks):
-        old_by_key.setdefault(volatile_key(block), []).append(i)
-    new_by_key: dict[str, list[int]] = {}
-    for j, block in enumerate(new_blocks):
-        new_by_key.setdefault(volatile_key(block), []).append(j)
-
-    matched_old: set[int] = set()
-    matched_new: set[int] = set()
-    for key, old_indices in old_by_key.items():
-        new_indices = new_by_key.get(key)
-        if not new_indices:
-            continue
-        for i, j in zip(old_indices, new_indices):
-            matched_old.add(i)
-            matched_new.add(j)
-
-    unmatched_old = [i for i in range(len(old_blocks)) if i not in matched_old]
-    unmatched_new = [j for j in range(len(new_blocks)) if j not in matched_new]
-
-    candidates: list[tuple[float, int, int]] = []
-    for i in unmatched_old:
-        for j in unmatched_new:
-            score = similarity(old_blocks[i], new_blocks[j])
-            if score >= 0.5:
-                candidates.append((score, i, j))
-    candidates.sort(key=lambda c: (-c[0], c[1], c[2]))
-
-    used_old: set[int] = set()
-    used_new: set[int] = set()
-    changed: list[Change] = []
-    for _score, i, j in candidates:
-        if i in used_old or j in used_new:
-            continue
-        used_old.add(i)
-        used_new.add(j)
-        changed.append(Change("changed", old_blocks[i], new_blocks[j], i, j))
-
-    added = [Change("added", None, new_blocks[j], None, j) for j in unmatched_new if j not in used_new]
-    removed = [Change("removed", old_blocks[i], None, i, None) for i in unmatched_old if i not in used_old]
-
-    result = sorted(changed + added, key=lambda c: c.new_index)  # type: ignore[arg-type]
-    result.extend(sorted(removed, key=lambda c: c.old_index))  # type: ignore[arg-type]
-    return result
+    old_by_key = _group_indices_by_volatile_key(old_blocks)
+    new_by_key = _group_indices_by_volatile_key(new_blocks)
+    matched_old, matched_new = _find_exact_matches(old_by_key, new_by_key)
+    unmatched_old = _unmatched_block_indices(len(old_blocks), matched_old)
+    unmatched_new = _unmatched_block_indices(len(new_blocks), matched_new)
+    candidates = _find_similarity_candidates(old_blocks, new_blocks, unmatched_old, unmatched_new)
+    changed, used_old, used_new = _take_changed_pairs(old_blocks, new_blocks, candidates)
+    added = _make_added_changes(new_blocks, unmatched_new, used_new)
+    removed = _make_removed_changes(old_blocks, unmatched_old, used_old)
+    return _order_changes(changed, added, removed)
 
 
 def compare_pages(old_html: str, new_html: str) -> list[Change]:
