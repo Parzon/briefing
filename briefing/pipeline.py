@@ -1,5 +1,9 @@
 """From stored items to the day's digest entries."""
 
+from briefing.dedupe import dedupe
+from briefing.rank import rank
+from briefing.reader import parse_reply
+
 
 def build_digest(items, weights: dict, replies: dict, limit: int = 10) -> list[dict]:
     """Turn collected items into the entries that briefing.email_render takes.
@@ -18,4 +22,51 @@ def build_digest(items, weights: dict, replies: dict, limit: int = 10) -> list[d
     For a scored item, summary and reason come from the checked reply and score from rank().
     For an unscored item: summary "(no summary)", reason "not scored", score 0.0.
     """
-    raise NotImplementedError
+    topics = list(weights)
+    scored = []
+    unscored = []
+    for item in dedupe(items):
+        if item.url not in replies:
+            unscored.append(item)
+            continue
+        parsed = parse_reply(replies[item.url], topics)
+        if parsed is None:
+            unscored.append(item)
+            continue
+        scored.append(
+            {
+                "item": item,
+                "scores": parsed["scores"],
+                "summary": parsed["summary"],
+                "reason": parsed["reason"],
+            }
+        )
+
+    entries = [
+        {
+            "item": entry["item"],
+            "summary": entry["summary"],
+            "reason": entry["reason"],
+            "score": entry["score"],
+        }
+        for entry in rank(scored, weights, limit=limit)
+    ]
+
+    if len(entries) < limit:
+        unscored.sort(key=lambda item: item.url)
+        unscored.sort(
+            key=lambda item: (
+                item.published.timestamp() if item.published is not None else float("-inf")
+            ),
+            reverse=True,
+        )
+        for item in unscored[: limit - len(entries)]:
+            entries.append(
+                {
+                    "item": item,
+                    "summary": "(no summary)",
+                    "reason": "not scored",
+                    "score": 0.0,
+                }
+            )
+    return entries
