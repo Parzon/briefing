@@ -5,11 +5,15 @@ import json
 import re
 import sys
 import time as _time_module
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from typing import Any
 
 from briefing import runner as _runner
 from briefing.email_render import render_html, render_text
+from briefing.models import Item
 from briefing.pipeline import build_digest
 from briefing.store import Store
 
@@ -19,11 +23,11 @@ def _parse_date(value: str) -> date:
         raise argparse.ArgumentTypeError(f"invalid date: {value!r}")
     try:
         return date.fromisoformat(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"invalid date: {value!r}")
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid date: {value!r}") from exc
 
 
-def main(argv=None, *, fetchers=None, model=None, sleep=None, clock=None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="briefing")
     subparsers = parser.add_subparsers(dest="command", required=True)
     digest_parser = subparsers.add_parser("digest", help="Print the digest for a date.")
@@ -41,67 +45,132 @@ def main(argv=None, *, fetchers=None, model=None, sleep=None, clock=None) -> int
     run_parser.add_argument("--outbox", required=True)
     run_parser.add_argument("--date", required=True, type=_parse_date)
     run_parser.add_argument("--force", action="store_true")
+    return parser
 
-    args = parser.parse_args(argv)
 
-    if args.command == "run":
-        try:
-            config = _runner.load_config(args.config)
-        except _runner.ConfigError as exc:
-            for problem in exc.problems:
-                print(f"config error: {problem}", file=sys.stderr)
-            return _runner.EXIT_CONFIG
-        result = _runner.run(
-            config,
-            args.date,
-            db_path=args.db,
-            outbox=args.outbox,
-            fetchers=fetchers if fetchers is not None else _runner.http_fetchers(),
-            model=model if model is not None else _runner.http_model(),
-            force=args.force,
-            sleep=sleep if sleep is not None else _time_module.sleep,
-            clock=clock if clock is not None else _time_module.monotonic,
-        )
-        if result["status"] == "written":
-            print(f"written {result['folder']}")
-        elif result["status"] == "skipped":
-            print(f"skipped {args.date.isoformat()}: already written")
-        elif result["status"] == "failed":
-            print("failed: every source failed")
-        for problem in result["problems"]:
-            print(problem, file=sys.stderr)
-        return result["exit_code"]
+@dataclass(frozen=True)
+class _RunDependencies:
+    fetchers: dict[str, Callable[[str], Any]]
+    model: Callable[[str], str]
+    sleep: Callable[[float], None]
+    clock: Callable[[], float]
 
-    if args.command != "digest":
-        parser.print_usage(sys.stderr)
-        return 2
 
-    if not Path(args.db).exists():
-        print(f"error: database not found: {args.db}", file=sys.stderr)
-        return 2
+def _resolve_run_dependencies(
+    fetchers: dict[str, Callable[[str], Any]] | None,
+    model: Callable[[str], str] | None,
+    sleep: Callable[[float], None] | None,
+    clock: Callable[[], float] | None,
+) -> _RunDependencies:
+    return _RunDependencies(
+        fetchers=fetchers if fetchers is not None else _runner.http_fetchers(),
+        model=model if model is not None else _runner.http_model(),
+        sleep=sleep if sleep is not None else _time_module.sleep,
+        clock=clock if clock is not None else _time_module.monotonic,
+    )
 
-    with open(args.weights, encoding="utf-8") as handle:
-        weights = json.load(handle)
-    with open(args.replies, encoding="utf-8") as handle:
-        replies = json.load(handle)
 
-    start_date = args.date - timedelta(days=args.days - 1)
-    start = datetime.combine(start_date, time.min, tzinfo=UTC)
-    end = datetime.combine(args.date + timedelta(days=1), time.min, tzinfo=UTC)
+def _print_config_error(exc: _runner.ConfigError) -> None:
+    for problem in exc.problems:
+        print(f"config error: {problem}", file=sys.stderr)
 
-    store = Store(args.db)
+
+def _print_run_status(args: argparse.Namespace, result: dict[str, Any]) -> None:
+    if result["status"] == "written":
+        print(f"written {result['folder']}")
+    elif result["status"] == "skipped":
+        print(f"skipped {args.date.isoformat()}: already written")
+    elif result["status"] == "failed":
+        print("failed: every source failed")
+    for problem in result["problems"]:
+        print(problem, file=sys.stderr)
+
+
+def _run_command(
+    args: argparse.Namespace,
+    *,
+    fetchers: dict[str, Callable[[str], Any]] | None,
+    model: Callable[[str], str] | None,
+    sleep: Callable[[float], None] | None,
+    clock: Callable[[], float] | None,
+) -> int:
+    try:
+        config = _runner.load_config(args.config)
+    except _runner.ConfigError as exc:
+        _print_config_error(exc)
+        return _runner.EXIT_CONFIG
+    dependencies = _resolve_run_dependencies(fetchers, model, sleep, clock)
+    result = _runner.run(
+        config,
+        args.date,
+        db_path=args.db,
+        outbox=args.outbox,
+        fetchers=dependencies.fetchers,
+        model=dependencies.model,
+        force=args.force,
+        sleep=dependencies.sleep,
+        clock=dependencies.clock,
+    )
+    _print_run_status(args, result)
+    return result["exit_code"]
+
+
+def _load_json_file(path: str) -> Any:
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _window_bounds(day: date, days: int) -> tuple[datetime, datetime]:
+    start = datetime.combine(day - timedelta(days=days - 1), time.min, tzinfo=UTC)
+    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=UTC)
+    return start, end
+
+
+def _items_in_window(db_path: str, start: datetime, end: datetime) -> list[Item]:
+    store = Store(db_path)
     try:
         items = store.since(start)
     finally:
         store.close()
-    items = [item for item in items if item.published is not None and item.published < end]
+    return [item for item in items if item.published is not None and item.published < end]
 
-    entries = build_digest(items, weights, replies, limit=args.limit)
-    if args.format == "html":
-        sys.stdout.write(render_html(entries, args.date))
+
+def _write_digest_output(entries: list[dict[str, Any]], day: date, output_format: str) -> None:
+    if output_format == "html":
+        sys.stdout.write(render_html(entries, day))
     else:
-        sys.stdout.write(render_text(entries, args.date))
+        sys.stdout.write(render_text(entries, day))
+
+
+def _digest_command(args: argparse.Namespace) -> int:
+    if not Path(args.db).exists():
+        print(f"error: database not found: {args.db}", file=sys.stderr)
+        return 2
+    weights = _load_json_file(args.weights)
+    replies = _load_json_file(args.replies)
+    start, end = _window_bounds(args.date, args.days)
+    items = _items_in_window(args.db, start, end)
+    entries = build_digest(items, weights, replies, limit=args.limit)
+    _write_digest_output(entries, args.date, args.format)
     return 0
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    fetchers: dict[str, Callable[[str], Any]] | None = None,
+    model: Callable[[str], str] | None = None,
+    sleep: Callable[[float], None] | None = None,
+    clock: Callable[[], float] | None = None,
+) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "run":
+        return _run_command(args, fetchers=fetchers, model=model, sleep=sleep, clock=clock)
+    if args.command != "digest":
+        parser.print_usage(sys.stderr)
+        return 2
+    return _digest_command(args)
 
 
 if __name__ == "__main__":

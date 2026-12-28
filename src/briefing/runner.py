@@ -41,9 +41,17 @@ import math
 import shutil
 import time
 import urllib.request
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 from datetime import time as _time
 from pathlib import Path
+from typing import Any, TypeGuard
+
+from briefing import collect, dedupe, email_render, rank, reader
+from briefing.models import Item
+from briefing.ratelimit import RateLimiter
+from briefing.store import Store
 
 EXIT_OK = 0
 EXIT_ALL_FAILED = 1
@@ -61,12 +69,192 @@ class ConfigError(ValueError):
     """A config that cannot be used. `problems` is the list of problem strings and
     str(error) is those strings joined with "; "."""
 
-    def __init__(self, problems: list):
+    def __init__(self, problems: list[str]) -> None:
         super().__init__("; ".join(problems))
         self.problems = list(problems)
 
 
-def validate_config(data) -> list:
+def _is_non_empty_string(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and value != ""
+
+
+def _is_non_empty_string_list(value: object) -> TypeGuard[list[str]]:
+    return isinstance(value, list) and len(value) > 0 and all(_is_non_empty_string(item) for item in value)
+
+
+def _is_integer(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value: object) -> TypeGuard[int | float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value)
+
+
+def _record_seen(seen: set[str], value: str) -> bool:
+    if value in seen:
+        return True
+    seen.add(value)
+    return False
+
+
+def _validate_source_name(index: int, element: dict[str, Any], seen_names: set[str]) -> list[str]:
+    if "name" not in element:
+        return [f"sources[{index}].name: missing"]
+    name = element["name"]
+    if not _is_non_empty_string(name):
+        return [f"sources[{index}].name: must be a non-empty string"]
+    if _record_seen(seen_names, name):
+        return [f"sources[{index}].name: duplicate"]
+    return []
+
+
+def _validate_arxiv_fields(index: int, element: dict[str, Any]) -> tuple[list[str], set[str]]:
+    problems = []
+    if "categories" not in element:
+        problems.append(f"sources[{index}].categories: missing")
+    elif not _is_non_empty_string_list(element["categories"]):
+        problems.append(f"sources[{index}].categories: must be a non-empty list of strings")
+    if "max_results" in element:
+        value = element["max_results"]
+        if not _is_integer(value) or not ARXIV_MAX_RESULTS[1] <= value <= ARXIV_MAX_RESULTS[2]:
+            problems.append(
+                f"sources[{index}].max_results: must be an integer from "
+                f"{ARXIV_MAX_RESULTS[1]} to {ARXIV_MAX_RESULTS[2]}"
+            )
+    return problems, {"categories", "max_results"}
+
+
+def _validate_hn_fields(index: int, element: dict[str, Any]) -> tuple[list[str], set[str]]:
+    if "query" not in element:
+        return [f"sources[{index}].query: missing"], {"query"}
+    if not _is_non_empty_string(element["query"]):
+        return [f"sources[{index}].query: must be a non-empty string"], {"query"}
+    return [], {"query"}
+
+
+def _validate_rss_fields(index: int, element: dict[str, Any]) -> tuple[list[str], set[str]]:
+    if "feeds" not in element:
+        return [f"sources[{index}].feeds: missing"], {"feeds"}
+    if not _is_non_empty_string_list(element["feeds"]):
+        return [f"sources[{index}].feeds: must be a non-empty list of strings"], {"feeds"}
+    problems = [
+        f"sources[{index}].feeds[{feed_index}]: must start with http:// or https://"
+        for feed_index, feed in enumerate(element["feeds"])
+        if not feed.startswith(("http://", "https://"))
+    ]
+    return problems, {"feeds"}
+
+
+def _validate_source_fields(
+    index: int, element: dict[str, Any], source_type: str
+) -> tuple[list[str], set[str]]:
+    if source_type == "arxiv":
+        return _validate_arxiv_fields(index, element)
+    if source_type == "hn":
+        return _validate_hn_fields(index, element)
+    return _validate_rss_fields(index, element)
+
+
+def _unknown_key_problems(index: int, element: dict[str, Any], allowed: set[str]) -> list[str]:
+    return [f"sources[{index}].{key}: unknown key" for key in sorted(element) if key not in allowed]
+
+
+def _validate_source(index: int, element: object, seen_names: set[str]) -> list[str]:
+    if not isinstance(element, dict):
+        return [f"sources[{index}]: must be an object"]
+    problems = _validate_source_name(index, element, seen_names)
+    if "type" not in element:
+        problems.append(f"sources[{index}].type: missing")
+        return problems
+    source_type = element["type"]
+    if source_type not in SOURCE_TYPES:
+        problems.append(f"sources[{index}].type: must be one of arxiv, hn, rss")
+        return problems
+    field_problems, extra_allowed = _validate_source_fields(index, element, source_type)
+    problems.extend(field_problems)
+    problems.extend(_unknown_key_problems(index, element, {"name", "type"} | extra_allowed))
+    return problems
+
+
+def _validate_sources(data: dict[str, Any]) -> list[str]:
+    if "sources" not in data:
+        return ["sources: missing"]
+    sources = data["sources"]
+    if not isinstance(sources, list) or not sources:
+        return ["sources: must be a non-empty list"]
+    seen_names: set[str] = set()
+    problems: list[str] = []
+    for index, element in enumerate(sources):
+        problems.extend(_validate_source(index, element, seen_names))
+    return problems
+
+
+def _validate_topics(data: dict[str, Any]) -> tuple[list[str], bool]:
+    if "topics" not in data:
+        return ["topics: missing"], True
+    topics = data["topics"]
+    if not _is_non_empty_string_list(topics):
+        return ["topics: must be a non-empty list of strings"], True
+    seen_topics: set[str] = set()
+    problems = [
+        f"topics[{index}]: duplicate"
+        for index, topic in enumerate(topics)
+        if _record_seen(seen_topics, topic)
+    ]
+    return problems, bool(problems)
+
+
+def _validate_weights(data: dict[str, Any], topics_had_problem: bool) -> list[str]:
+    if "weights" not in data:
+        return ["weights: missing"]
+    weights = data["weights"]
+    if not isinstance(weights, dict):
+        return ["weights: must be an object"]
+    problems = []
+    for key, value in weights.items():
+        if not _is_number(value) or value < 0:
+            problems.append(f"weights.{key}: must be a number >= 0")
+    if topics_had_problem:
+        return problems
+    topics = data["topics"]
+    for key in weights:
+        if key not in topics:
+            problems.append(f"weights.{key}: not a topic")
+    for topic in topics:
+        if topic not in weights:
+            problems.append(f"weights.{topic}: missing")
+    return problems
+
+
+def _validate_limits(data: dict[str, Any]) -> list[str]:
+    if "limits" not in data:
+        return []
+    limits = data["limits"]
+    if not isinstance(limits, dict):
+        return ["limits: must be an object"]
+    problems = []
+    for key in ("items", "per_source", "days"):
+        if key not in limits:
+            continue
+        _, lowest, highest = LIMITS[key]
+        value = limits[key]
+        if not _is_integer(value) or not lowest <= value <= highest:
+            problems.append(f"limits.{key}: must be an integer from {lowest} to {highest}")
+    for key in sorted(limits):
+        if key not in LIMITS:
+            problems.append(f"limits.{key}: unknown key")
+    return problems
+
+
+def _validate_top_level_keys(data: dict[str, Any]) -> list[str]:
+    return [
+        f"{key}: unknown key" for key in sorted(data) if key not in ("sources", "topics", "weights", "limits")
+    ]
+
+
+def validate_config(data: object) -> list[str]:
     """Return every problem with the config `data` (as parsed from JSON), or [] when it is valid.
 
     Each problem is a string "<where>: <what>" with exactly the wording below; i and j are
@@ -123,141 +311,54 @@ def validate_config(data) -> list:
         return ["config: must be an object"]
 
     problems = []
-
-    def is_non_empty_string(value):
-        return isinstance(value, str) and value != ""
-
-    def is_non_empty_string_list(value):
-        return isinstance(value, list) and len(value) > 0 and all(is_non_empty_string(item) for item in value)
-
-    def is_integer(value):
-        return isinstance(value, int) and not isinstance(value, bool)
-
-    def is_number(value):
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return False
-        return math.isfinite(value)
-
-    # 1. sources
-    if "sources" not in data:
-        problems.append("sources: missing")
-    elif not isinstance(data["sources"], list) or not data["sources"]:
-        problems.append("sources: must be a non-empty list")
-    else:
-        seen_names = set()
-        for i, element in enumerate(data["sources"]):
-            if not isinstance(element, dict):
-                problems.append(f"sources[{i}]: must be an object")
-                continue
-            # name
-            if "name" not in element:
-                problems.append(f"sources[{i}].name: missing")
-            elif not is_non_empty_string(element["name"]):
-                problems.append(f"sources[{i}].name: must be a non-empty string")
-            elif element["name"] in seen_names:
-                problems.append(f"sources[{i}].name: duplicate")
-            else:
-                seen_names.add(element["name"])
-            # type
-            if "type" not in element:
-                problems.append(f"sources[{i}].type: missing")
-                continue
-            source_type = element["type"]
-            if source_type not in SOURCE_TYPES:
-                problems.append(f"sources[{i}].type: must be one of arxiv, hn, rss")
-                continue
-            allowed = {"name", "type"}
-            if source_type == "arxiv":
-                allowed |= {"categories", "max_results"}
-                if "categories" not in element:
-                    problems.append(f"sources[{i}].categories: missing")
-                elif not is_non_empty_string_list(element["categories"]):
-                    problems.append(f"sources[{i}].categories: must be a non-empty list of strings")
-                if "max_results" in element:
-                    value = element["max_results"]
-                    if not is_integer(value) or not 1 <= value <= 2000:
-                        problems.append(f"sources[{i}].max_results: must be an integer from 1 to 2000")
-            elif source_type == "hn":
-                allowed |= {"query"}
-                if "query" not in element:
-                    problems.append(f"sources[{i}].query: missing")
-                elif not is_non_empty_string(element["query"]):
-                    problems.append(f"sources[{i}].query: must be a non-empty string")
-            elif source_type == "rss":
-                allowed |= {"feeds"}
-                if "feeds" not in element:
-                    problems.append(f"sources[{i}].feeds: missing")
-                elif not is_non_empty_string_list(element["feeds"]):
-                    problems.append(f"sources[{i}].feeds: must be a non-empty list of strings")
-                else:
-                    for j, feed in enumerate(element["feeds"]):
-                        if not feed.startswith(("http://", "https://")):
-                            problems.append(f"sources[{i}].feeds[{j}]: must start with http:// or https://")
-            for key in sorted(element.keys()):
-                if key not in allowed:
-                    problems.append(f"sources[{i}].{key}: unknown key")
-
-    # 2. topics
-    topics_had_problem = False
-    if "topics" not in data:
-        problems.append("topics: missing")
-        topics_had_problem = True
-    elif not is_non_empty_string_list(data["topics"]):
-        problems.append("topics: must be a non-empty list of strings")
-        topics_had_problem = True
-    else:
-        seen_topics = set()
-        for j, topic in enumerate(data["topics"]):
-            if topic in seen_topics:
-                problems.append(f"topics[{j}]: duplicate")
-                topics_had_problem = True
-            else:
-                seen_topics.add(topic)
-
-    # 3. weights
-    if "weights" not in data:
-        problems.append("weights: missing")
-    elif not isinstance(data["weights"], dict):
-        problems.append("weights: must be an object")
-    else:
-        weights = data["weights"]
-        for key, value in weights.items():
-            if not is_number(value) or value < 0:
-                problems.append(f"weights.{key}: must be a number >= 0")
-        if not topics_had_problem:
-            topics_list = data["topics"]
-            for key in weights:
-                if key not in topics_list:
-                    problems.append(f"weights.{key}: not a topic")
-            for topic in topics_list:
-                if topic not in weights:
-                    problems.append(f"weights.{topic}: missing")
-
-    # 4. limits
-    if "limits" in data:
-        if not isinstance(data["limits"], dict):
-            problems.append("limits: must be an object")
-        else:
-            limits = data["limits"]
-            for key in ("items", "per_source", "days"):
-                if key in limits:
-                    _, lowest, highest = LIMITS[key]
-                    value = limits[key]
-                    if not is_integer(value) or not lowest <= value <= highest:
-                        problems.append(f"limits.{key}: must be an integer from {lowest} to {highest}")
-            for key in sorted(limits.keys()):
-                if key not in LIMITS:
-                    problems.append(f"limits.{key}: unknown key")
-
-    # 5. top-level unknown keys
-    for key in sorted(data.keys()):
-        if key not in ("sources", "topics", "weights", "limits"):
-            problems.append(f"{key}: unknown key")
-
+    problems.extend(_validate_sources(data))
+    topic_problems, topics_had_problem = _validate_topics(data)
+    problems.extend(topic_problems)
+    problems.extend(_validate_weights(data, topics_had_problem))
+    problems.extend(_validate_limits(data))
+    problems.extend(_validate_top_level_keys(data))
     return problems
 
 
-def load_config(path) -> dict:
+def _limits_with_defaults(config: dict[str, Any]) -> dict[str, int]:
+    limits = {key: spec[0] for key, spec in LIMITS.items()}
+    if isinstance(config.get("limits"), dict):
+        limits.update(config["limits"])
+    return limits
+
+
+def _read_config_text(path: str | Path) -> str:
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        raise ConfigError(["config: cannot read file"]) from None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ConfigError(["config: not valid JSON"]) from None
+
+
+def _parse_config_data(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except ValueError:
+        raise ConfigError(["config: not valid JSON"]) from None
+
+
+def _with_config_defaults(data: dict[str, Any]) -> dict[str, Any]:
+    result = dict(data)
+    result["limits"] = _limits_with_defaults(data)
+    sources = []
+    for source in data["sources"]:
+        copied = dict(source)
+        if copied.get("type") == "arxiv" and "max_results" not in copied:
+            copied["max_results"] = ARXIV_MAX_RESULTS[0]
+        sources.append(copied)
+    result["sources"] = sources
+    return result
+
+
+def load_config(path: str | Path) -> dict[str, Any]:
     """Read a config file and return it with defaults filled in.
 
     A file that cannot be opened or read raises ConfigError(["config: cannot read file"]).
@@ -270,48 +371,277 @@ def load_config(path) -> dict:
     (missing keys, or a missing "limits", take the defaults from LIMITS) and every arxiv source
     has "max_results" (default 50).
     """
-    try:
-        raw = Path(path).read_bytes()
-    except OSError:
-        raise ConfigError(["config: cannot read file"]) from None
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        raise ConfigError(["config: not valid JSON"]) from None
-    try:
-        data = json.loads(text)
-    except ValueError:
-        raise ConfigError(["config: not valid JSON"]) from None
+    data = _parse_config_data(_read_config_text(path))
     problems = validate_config(data)
     if problems:
         raise ConfigError(problems)
-    result = dict(data)
-    limits = {key: spec[0] for key, spec in LIMITS.items()}
-    if isinstance(data.get("limits"), dict):
-        limits.update(data["limits"])
-    result["limits"] = limits
-    sources = []
-    for source in data["sources"]:
-        copied = dict(source)
-        if copied.get("type") == "arxiv" and "max_results" not in copied:
-            copied["max_results"] = ARXIV_MAX_RESULTS[0]
-        sources.append(copied)
-    result["sources"] = sources
-    return result
+    return _with_config_defaults(data)
+
+
+@dataclass
+class _SourceResult:
+    outcome: int | str | dict[str, int | str]
+    problems: list[str]
+    down: bool
+
+
+@dataclass
+class _CollectionResult:
+    outcomes: dict[str, int | str | dict[str, int | str]]
+    problems: list[str]
+    down_count: int
+
+
+def _failed_source_result(name: str, exc: Exception) -> _SourceResult:
+    return _SourceResult(f"error: {type(exc).__name__}", [f"{name}: error: {type(exc).__name__}"], True)
+
+
+def _collect_arxiv_source(
+    source: dict[str, Any],
+    fetchers: dict[str, Callable[[str], Any]],
+    limiter: RateLimiter,
+    store: Store,
+) -> _SourceResult:
+    try:
+        outcome = collect.collect_arxiv(
+            source["categories"],
+            fetchers["text"],
+            limiter,
+            store,
+            max_results=source.get("max_results", ARXIV_MAX_RESULTS[0]),
+        )
+    except Exception as exc:  # noqa: BLE001 - a failing arxiv source must not stop the other sources
+        return _failed_source_result(source["name"], exc)
+    return _SourceResult(outcome, [], False)
+
+
+def _collect_hn_source(
+    source: dict[str, Any],
+    fetchers: dict[str, Callable[[str], Any]],
+    store: Store,
+    sleep: Callable[[float], None],
+) -> _SourceResult:
+    try:
+        outcome = collect.collect_hn(
+            source["query"],
+            fetchers["json"],
+            store,
+            attempts=3,
+            delay=1.0,
+            sleep=sleep,
+        )
+    except Exception as exc:  # noqa: BLE001 - a failing hn source must not stop the other sources
+        return _failed_source_result(source["name"], exc)
+    return _SourceResult(outcome, [], False)
+
+
+def _collect_rss_source(
+    source: dict[str, Any],
+    fetchers: dict[str, Callable[[str], Any]],
+    store: Store,
+) -> _SourceResult:
+    outcome = collect.collect_feeds(source["feeds"], fetchers["text"], store)
+    problems = []
+    failed_feeds = 0
+    for feed_url in source["feeds"]:
+        value = outcome.get(feed_url)
+        if isinstance(value, str):
+            failed_feeds += 1
+            problems.append(f"{source['name']}: {feed_url}: {value}")
+    down = bool(source["feeds"]) and failed_feeds == len(source["feeds"])
+    return _SourceResult(outcome, problems, down)
+
+
+def _collect_one_source(
+    source: dict[str, Any],
+    fetchers: dict[str, Callable[[str], Any]],
+    limiter: RateLimiter,
+    store: Store,
+    sleep: Callable[[float], None],
+) -> _SourceResult | None:
+    if source["type"] == "arxiv":
+        return _collect_arxiv_source(source, fetchers, limiter, store)
+    if source["type"] == "hn":
+        return _collect_hn_source(source, fetchers, store, sleep)
+    if source["type"] == "rss":
+        return _collect_rss_source(source, fetchers, store)
+    return None
+
+
+def _collect_all_sources(
+    config: dict[str, Any],
+    fetchers: dict[str, Callable[[str], Any]],
+    limiter: RateLimiter,
+    store: Store,
+    sleep: Callable[[float], None],
+) -> _CollectionResult:
+    outcomes: dict[str, int | str | dict[str, int | str]] = {}
+    problems: list[str] = []
+    down_count = 0
+    for source in config["sources"]:
+        result = _collect_one_source(source, fetchers, limiter, store, sleep)
+        if result is None:
+            continue
+        outcomes[source["name"]] = result.outcome
+        problems.extend(result.problems)
+        if result.down:
+            down_count += 1
+    return _CollectionResult(outcomes, problems, down_count)
+
+
+def _window_bounds(day: date, days: int) -> tuple[datetime, datetime]:
+    start = datetime.combine(day - timedelta(days=days - 1), _time.min, tzinfo=UTC)
+    end = datetime.combine(day + timedelta(days=1), _time.min, tzinfo=UTC)
+    return start, end
+
+
+def _day_items(store: Store, day: date, limits: dict[str, int]) -> list[Item]:
+    start, end = _window_bounds(day, limits["days"])
+    items = [item for item in store.since(start) if item.published is not None and item.published < end]
+    return dedupe.dedupe(items)
+
+
+@dataclass
+class _ScoredCandidate:
+    item: Item
+    scores: dict[str, int]
+    summary: str
+    reason: str
+
+
+def _score_item(item: Item, topics: list[str], model: Callable[[str], str]) -> _ScoredCandidate | None:
+    try:
+        reply = model(reader.build_prompt(item, topics))
+    except Exception:  # noqa: BLE001 - a model failure must not stop scoring the other items
+        return None
+    parsed = reader.parse_reply(reply, topics)
+    if parsed is None:
+        return None
+    return _ScoredCandidate(
+        item=item, scores=parsed["scores"], summary=parsed["summary"], reason=parsed["reason"]
+    )
+
+
+def _score_items(
+    items: list[Item], topics: list[str], model: Callable[[str], str]
+) -> tuple[list[_ScoredCandidate], int]:
+    candidates: list[_ScoredCandidate] = []
+    unscored = 0
+    for item in items:
+        candidate = _score_item(item, topics, model)
+        if candidate is None:
+            unscored += 1
+        else:
+            candidates.append(candidate)
+    return candidates, unscored
+
+
+def _ranked_entries(
+    candidates: list[_ScoredCandidate], weights: dict[str, Any], limits: dict[str, int]
+) -> list[dict[str, Any]]:
+    by_id = {id(candidate.item): candidate for candidate in candidates}
+    ranked = rank.rank(
+        [{"item": candidate.item, "scores": candidate.scores} for candidate in candidates],
+        weights,
+        limit=limits["items"],
+        per_source=limits["per_source"],
+    )
+    entries: list[dict[str, Any]] = []
+    for ranked_entry in ranked:
+        candidate = by_id[id(ranked_entry["item"])]
+        entries.append(
+            {
+                "item": ranked_entry["item"],
+                "summary": candidate.summary,
+                "reason": candidate.reason,
+                "score": ranked_entry["score"],
+            }
+        )
+    return entries
+
+
+def _build_meta(
+    day: date,
+    entries: list[dict[str, Any]],
+    collection: _CollectionResult,
+    scored_count: int,
+    unscored: int,
+) -> dict[str, Any]:
+    return {
+        "date": day.isoformat(),
+        "subject": email_render.subject(day, len(entries)),
+        "items": [entry["item"].url for entry in entries],
+        "sources": collection.outcomes,
+        "problems": collection.problems,
+        "scored": scored_count,
+        "unscored": unscored,
+    }
+
+
+def _remove_path(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    elif path.exists() or path.is_symlink():
+        path.unlink()
+
+
+def _write_day_folder(
+    outbox_path: Path,
+    folder: Path,
+    day: date,
+    entries: list[dict[str, Any]],
+    meta: dict[str, Any],
+) -> None:
+    tmp_folder = outbox_path / f"{day.isoformat()}.tmp"
+    outbox_path.mkdir(parents=True, exist_ok=True)
+    _remove_path(tmp_folder)
+    tmp_folder.mkdir(parents=True)
+    (tmp_folder / "digest.txt").write_text(email_render.render_text(entries, day), encoding="utf-8")
+    (tmp_folder / "digest.html").write_text(email_render.render_html(entries, day), encoding="utf-8")
+    (tmp_folder / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    _remove_path(folder)
+    tmp_folder.rename(folder)
+
+
+def _skipped_result(folder: Path) -> dict[str, Any]:
+    return {
+        "status": "skipped",
+        "exit_code": EXIT_ALREADY_WRITTEN,
+        "folder": str(folder),
+        "problems": [],
+    }
+
+
+def _failed_result(problems: list[str]) -> dict[str, Any]:
+    return {
+        "status": "failed",
+        "exit_code": EXIT_ALL_FAILED,
+        "folder": None,
+        "problems": problems,
+    }
+
+
+def _written_result(folder: Path, problems: list[str]) -> dict[str, Any]:
+    return {
+        "status": "written",
+        "exit_code": EXIT_PARTIAL if problems else EXIT_OK,
+        "folder": str(folder),
+        "problems": problems,
+    }
 
 
 def run(
-    config: dict,
-    day,
+    config: dict[str, Any],
+    day: date,
     *,
-    db_path,
-    outbox,
-    fetchers: dict,
-    model,
+    db_path: str | Path,
+    outbox: str | Path,
+    fetchers: dict[str, Callable[[str], Any]],
+    model: Callable[[str], str],
     force: bool = False,
-    sleep=time.sleep,
-    clock=time.monotonic,
-) -> dict:
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
     """Run the briefing for `day` (a datetime.date) and write it to the outbox.
 
     `config` is a dict as load_config returns it. `db_path` and `outbox` may each be a str or a
@@ -367,175 +697,34 @@ def run(
     "folder": str of the day folder path (None when failed), "problems": the problems ([] when
     skipped)}.
     """
-    from briefing import collect as collect_module
-    from briefing import dedupe as dedupe_module
-    from briefing import email_render, reader
-    from briefing import rank as rank_module
-    from briefing.ratelimit import RateLimiter
-    from briefing.store import Store
-
-    day_str = day.isoformat()
-    folder = Path(outbox) / day_str
+    folder = Path(outbox) / day.isoformat()
     if not force and (folder / "meta.json").exists():
-        return {
-            "status": "skipped",
-            "exit_code": EXIT_ALREADY_WRITTEN,
-            "folder": str(folder),
-            "problems": [],
-        }
+        return _skipped_result(folder)
 
-    store = Store(db_path)
+    store = Store(str(db_path))
     try:
         limiter = RateLimiter(ARXIV_INTERVAL, clock=clock, sleep=sleep)
-        outcomes = {}
-        problems = []
-        down_count = 0
-        sources = config["sources"]
-        for source in sources:
-            name = source["name"]
-            source_type = source["type"]
-            if source_type == "arxiv":
-                try:
-                    outcome = collect_module.collect_arxiv(
-                        source["categories"],
-                        fetchers["text"],
-                        limiter,
-                        store,
-                        max_results=source.get("max_results", ARXIV_MAX_RESULTS[0]),
-                    )
-                except Exception as exc:
-                    outcome = f"error: {type(exc).__name__}"
-                    problems.append(f"{name}: error: {type(exc).__name__}")
-                    down_count += 1
-                outcomes[name] = outcome
-            elif source_type == "hn":
-                try:
-                    outcome = collect_module.collect_hn(
-                        source["query"],
-                        fetchers["json"],
-                        store,
-                        attempts=3,
-                        delay=1.0,
-                        sleep=sleep,
-                    )
-                except Exception as exc:
-                    outcome = f"error: {type(exc).__name__}"
-                    problems.append(f"{name}: error: {type(exc).__name__}")
-                    down_count += 1
-                outcomes[name] = outcome
-            elif source_type == "rss":
-                outcome = collect_module.collect_feeds(source["feeds"], fetchers["text"], store)
-                outcomes[name] = outcome
-                failed_feeds = 0
-                for feed_url in source["feeds"]:
-                    value = outcome.get(feed_url)
-                    if isinstance(value, str):
-                        failed_feeds += 1
-                        problems.append(f"{name}: {feed_url}: {value}")
-                if source["feeds"] and failed_feeds == len(source["feeds"]):
-                    down_count += 1
-
-        if sources and down_count == len(sources):
-            return {
-                "status": "failed",
-                "exit_code": EXIT_ALL_FAILED,
-                "folder": None,
-                "problems": problems,
-            }
-
-        limits = {key: spec[0] for key, spec in LIMITS.items()}
-        if isinstance(config.get("limits"), dict):
-            limits.update(config["limits"])
-        start_date = day - timedelta(days=limits["days"] - 1)
-        start = datetime.combine(start_date, _time.min, tzinfo=UTC)
-        end = datetime.combine(day + timedelta(days=1), _time.min, tzinfo=UTC)
-        items = [item for item in store.since(start) if item.published is not None and item.published < end]
-        items = dedupe_module.dedupe(items)
-
-        topics = config["topics"]
-        scored_candidates = []
-        unscored = 0
-        for item in items:
-            try:
-                reply = model(reader.build_prompt(item, topics))
-            except Exception:
-                unscored += 1
-                continue
-            parsed = reader.parse_reply(reply, topics)
-            if parsed is None:
-                unscored += 1
-                continue
-            scored_candidates.append(
-                {
-                    "item": item,
-                    "scores": parsed["scores"],
-                    "summary": parsed["summary"],
-                    "reason": parsed["reason"],
-                }
-            )
-
-        by_id = {id(candidate["item"]): candidate for candidate in scored_candidates}
-        ranked = rank_module.rank(
-            [{"item": candidate["item"], "scores": candidate["scores"]} for candidate in scored_candidates],
-            config["weights"],
-            limit=limits["items"],
-            per_source=limits["per_source"],
-        )
-        entries = []
-        for ranked_entry in ranked:
-            candidate = by_id[id(ranked_entry["item"])]
-            entries.append(
-                {
-                    "item": ranked_entry["item"],
-                    "summary": candidate["summary"],
-                    "reason": candidate["reason"],
-                    "score": ranked_entry["score"],
-                }
-            )
-
-        meta = {
-            "date": day_str,
-            "subject": email_render.subject(day, len(entries)),
-            "items": [entry["item"].url for entry in entries],
-            "sources": outcomes,
-            "problems": problems,
-            "scored": len(scored_candidates),
-            "unscored": unscored,
-        }
+        collection = _collect_all_sources(config, fetchers, limiter, store, sleep)
+        if config["sources"] and collection.down_count == len(config["sources"]):
+            return _failed_result(collection.problems)
+        limits = _limits_with_defaults(config)
+        items = _day_items(store, day, limits)
+        scored_candidates, unscored = _score_items(items, config["topics"], model)
+        entries = _ranked_entries(scored_candidates, config["weights"], limits)
+        meta = _build_meta(day, entries, collection, len(scored_candidates), unscored)
     finally:
         store.close()
 
-    outbox_path = Path(outbox)
-    tmp_folder = outbox_path / f"{day_str}.tmp"
-    outbox_path.mkdir(parents=True, exist_ok=True)
-    if tmp_folder.is_dir() and not tmp_folder.is_symlink():
-        shutil.rmtree(tmp_folder)
-    elif tmp_folder.exists() or tmp_folder.is_symlink():
-        tmp_folder.unlink()
-    tmp_folder.mkdir(parents=True)
-    (tmp_folder / "digest.txt").write_text(email_render.render_text(entries, day), encoding="utf-8")
-    (tmp_folder / "digest.html").write_text(email_render.render_html(entries, day), encoding="utf-8")
-    (tmp_folder / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    if folder.is_dir() and not folder.is_symlink():
-        shutil.rmtree(folder)
-    elif folder.exists() or folder.is_symlink():
-        folder.unlink()
-    tmp_folder.rename(folder)
-
-    return {
-        "status": "written",
-        "exit_code": EXIT_PARTIAL if problems else EXIT_OK,
-        "folder": str(folder),
-        "problems": problems,
-    }
+    _write_day_folder(Path(outbox), folder, day, entries, meta)
+    return _written_result(folder, collection.problems)
 
 
-def http_fetchers(timeout: float = 30.0) -> dict:
+def http_fetchers(timeout: float = 30.0) -> dict[str, Callable[[str], Any]]:
     """Real fetchers for the command line: {"text": fetch_text, "json": fetch_json}. Both GET the
     url with urllib.request (header User-Agent: briefing/1, the given timeout) and decode the body
     as UTF-8; fetch_json also parses it as JSON. Creating them does no network access."""
 
-    def fetch_text(url):
+    def fetch_text(url: str) -> str:
         request = urllib.request.Request(url, headers={"User-Agent": "briefing/1"})
         response = urllib.request.urlopen(request, timeout=timeout)
         try:
@@ -545,19 +734,21 @@ def http_fetchers(timeout: float = 30.0) -> dict:
             if close is not None:
                 close()
 
-    def fetch_json(url):
+    def fetch_json(url: str) -> dict[str, Any]:
         return json.loads(fetch_text(url))
 
     return {"text": fetch_text, "json": fetch_json}
 
 
-def http_model(url: str = "http://127.0.0.1:9931/v1/chat/completions", timeout: float = 120.0):
+def http_model(
+    url: str = "http://127.0.0.1:9931/v1/chat/completions", timeout: float = 120.0
+) -> Callable[[str], str]:
     """The real reader model for the command line: a function model(prompt) -> str that POSTs
     {"messages": [{"role": "user", "content": prompt}], "temperature": 0} as JSON to an
     OpenAI-compatible chat endpoint and returns choices[0]["message"]["content"] of the reply.
     Creating it does no network access."""
 
-    def model(prompt):
+    def model(prompt: str) -> str:
         payload = json.dumps({"messages": [{"role": "user", "content": prompt}], "temperature": 0}).encode(
             "utf-8"
         )
