@@ -5,8 +5,12 @@ only if it fits the schema exactly; anything else is thrown away.
 """
 
 import json
+from dataclasses import dataclass
+from typing import Any, NoReturn
 
 from briefing.models import Item
+
+_FORBIDDEN_MARKERS = ("http://", "https://", "www.", "@")
 
 
 def build_prompt(item: Item, topics: list[str]) -> str:
@@ -43,8 +47,8 @@ def build_prompt(item: Item, topics: list[str]) -> str:
     return "\n".join(lines)
 
 
-def _object_no_duplicates(pairs):
-    obj = {}
+def _object_no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
     for key, value in pairs:
         if key in obj:
             raise ValueError("duplicate key")
@@ -52,8 +56,107 @@ def _object_no_duplicates(pairs):
     return obj
 
 
-def _reject_constant(value):
+def _reject_constant(value: str) -> NoReturn:
     raise ValueError("invalid constant")
+
+
+def _valid_topics(topics: object) -> list[str] | None:
+    if not isinstance(topics, (list, tuple)):
+        return None
+    if any(not isinstance(topic, str) for topic in topics):
+        return None
+    return list(topics)
+
+
+def _strip_code_fence(candidate: str) -> str | None:
+    if not candidate.startswith("```"):
+        return candidate
+    lines = candidate.splitlines()
+    if len(lines) < 3:
+        return None
+    if lines[0].strip() not in ("```", "```json"):
+        return None
+    if lines[-1].strip() != "```":
+        return None
+    inner = "\n".join(lines[1:-1]).strip()
+    if not inner or inner.startswith("```") or inner.endswith("```"):
+        return None
+    return inner
+
+
+def _candidate_from_text(text: object) -> str | None:
+    if not isinstance(text, str):
+        return None
+    stripped = text.strip()
+    if not stripped:
+        return None
+    return _strip_code_fence(stripped)
+
+
+def _parse_json(candidate: str) -> object | None:
+    try:
+        return json.loads(
+            candidate,
+            object_pairs_hook=_object_no_duplicates,
+            parse_constant=_reject_constant,
+        )
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
+def _valid_scores(scores: object, topics: list[str]) -> dict[str, int] | None:
+    if not isinstance(scores, dict):
+        return None
+    if set(scores.keys()) != set(topics):
+        return None
+    checked: dict[str, int] = {}
+    for key, value in scores.items():
+        if type(value) is not int or not 0 <= value <= 10:
+            return None
+        checked[key] = value
+    return checked
+
+
+def _has_forbidden(text: str) -> bool:
+    lowered = text.lower()
+    return any(marker in lowered for marker in _FORBIDDEN_MARKERS)
+
+
+def _clean_text(value: object, max_length: int, *, allow_empty: bool) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned and not allow_empty:
+        return None
+    if len(cleaned) > max_length:
+        return None
+    if _has_forbidden(cleaned):
+        return None
+    return cleaned
+
+
+@dataclass(frozen=True)
+class _CheckedReply:
+    scores: dict[str, int]
+    summary: str
+    reason: str
+
+
+def _check_reply_data(data: object, topics: list[str]) -> _CheckedReply | None:
+    if not isinstance(data, dict):
+        return None
+    if set(data.keys()) != {"scores", "summary", "reason"}:
+        return None
+    scores = _valid_scores(data["scores"], topics)
+    if scores is None:
+        return None
+    summary = _clean_text(data["summary"], 400, allow_empty=False)
+    if summary is None:
+        return None
+    reason = _clean_text(data["reason"], 200, allow_empty=True)
+    if reason is None:
+        return None
+    return _CheckedReply(scores=scores, summary=summary, reason=reason)
 
 
 def parse_reply(text: str, topics: list[str]) -> dict | None:
@@ -71,72 +174,16 @@ def parse_reply(text: str, topics: list[str]) -> dict | None:
         (links and addresses come from the database, never from model text)
     The returned summary and reason are stripped of surrounding whitespace.
     """
-    try:
-        if not isinstance(text, str):
-            return None
-        if not isinstance(topics, (list, tuple)):
-            return None
-        if any(not isinstance(topic, str) for topic in topics):
-            return None
-
-        stripped_text = text.strip()
-        if not stripped_text:
-            return None
-
-        candidate = stripped_text
-        if candidate.startswith("```"):
-            lines = candidate.splitlines()
-            if len(lines) < 3:
-                return None
-            if lines[0].strip() not in ("```", "```json"):
-                return None
-            if lines[-1].strip() != "```":
-                return None
-            candidate = "\n".join(lines[1:-1]).strip()
-            if not candidate:
-                return None
-            if candidate.startswith("```") or candidate.endswith("```"):
-                return None
-
-        data = json.loads(
-            candidate,
-            object_pairs_hook=_object_no_duplicates,
-            parse_constant=_reject_constant,
-        )
-
-        if not isinstance(data, dict):
-            return None
-        if set(data.keys()) != {"scores", "summary", "reason"}:
-            return None
-
-        scores = data["scores"]
-        summary = data["summary"]
-        reason = data["reason"]
-
-        if not isinstance(scores, dict):
-            return None
-        if set(scores.keys()) != set(topics):
-            return None
-        for value in scores.values():
-            if type(value) is not int or not 0 <= value <= 10:
-                return None
-
-        if not isinstance(summary, str) or not isinstance(reason, str):
-            return None
-
-        summary = summary.strip()
-        reason = reason.strip()
-
-        if not summary or len(summary) > 400:
-            return None
-        if len(reason) > 200:
-            return None
-
-        forbidden = ("http://", "https://", "www.", "@")
-        for field in (summary.lower(), reason.lower()):
-            if any(item in field for item in forbidden):
-                return None
-
-        return {"scores": dict(scores), "summary": summary, "reason": reason}
-    except Exception:
+    valid_topics = _valid_topics(topics)
+    if valid_topics is None:
         return None
+    candidate = _candidate_from_text(text)
+    if candidate is None:
+        return None
+    data = _parse_json(candidate)
+    if data is None:
+        return None
+    checked = _check_reply_data(data, valid_topics)
+    if checked is None:
+        return None
+    return {"scores": checked.scores, "summary": checked.summary, "reason": checked.reason}
