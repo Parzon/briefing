@@ -15,3 +15,4 @@ class Item:
     external_id: str = ""                 # arXiv id, Hacker News id, ...
     points: int = 0                       # popularity signal, e.g. Hacker News points
     id: Optional[int] = None              # row id, set by the store
+    tags: tuple = ()

@@ -81,6 +81,12 @@ def parse_feed(xml_text: str) -> list[Item]:
                     parsed = parsed.replace(tzinfo=timezone.utc)
                 published = parsed.astimezone(timezone.utc)
 
+        tags: list[str] = []
+        for category in entry.findall(_q("category")):
+            term = category.get("term")
+            if term and term not in tags:
+                tags.append(term)
+
         items.append(
             Item(
                 source="arxiv",
@@ -89,6 +95,7 @@ def parse_feed(xml_text: str) -> list[Item]:
                 summary=_collapse(entry.find(_q("summary"))),
                 published=published,
                 external_id=external_id,
+                tags=tuple(tags),
             )
         )
     return items

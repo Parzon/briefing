@@ -1,4 +1,5 @@
 """SQLite archive of items."""
+import json
 import sqlite3
 from datetime import datetime, timezone
 from typing import Optional
@@ -20,6 +21,16 @@ def _decode(value: Optional[str]) -> Optional[datetime]:
     return datetime.fromisoformat(value)
 
 
+def _encode_tags(tags) -> str:
+    return json.dumps(list(tags))
+
+
+def _decode_tags(value: Optional[str]) -> tuple:
+    if not value:
+        return ()
+    return tuple(json.loads(value))
+
+
 class Store:
     """Archive of items in SQLite.
 
@@ -28,7 +39,7 @@ class Store:
     highest `points` seen. The same url under a different source is a separate row.
     """
 
-    _COLUMNS = "id, source, url, title, summary, published, external_id, points"
+    _COLUMNS = "id, source, url, title, summary, published, external_id, points, tags"
 
     def __init__(self, path: str = ":memory:"):
         self._conn = sqlite3.connect(path)
@@ -43,10 +54,16 @@ class Store:
                 published TEXT,
                 external_id TEXT NOT NULL DEFAULT '',
                 points INTEGER NOT NULL DEFAULT 0,
+                tags TEXT NOT NULL DEFAULT '[]',
                 UNIQUE (source, url)
             )
             """
         )
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(items)")}
+        if "tags" not in columns:
+            self._conn.execute(
+                "ALTER TABLE items ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'"
+            )
         self._conn.commit()
 
     def _to_item(self, row) -> Item:
@@ -59,6 +76,7 @@ class Store:
             published=_decode(row[5]),
             external_id=row[6],
             points=row[7],
+            tags=_decode_tags(row[8]),
         )
 
     def add(self, item: Item) -> int:
@@ -76,8 +94,8 @@ class Store:
                 self._conn.commit()
             return existing[0]
         cur = self._conn.execute(
-            "INSERT INTO items (source, url, title, summary, published, external_id, points)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO items (source, url, title, summary, published, external_id, points, tags)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 item.source,
                 item.url,
@@ -86,6 +104,7 @@ class Store:
                 _encode(item.published),
                 item.external_id,
                 item.points,
+                _encode_tags(item.tags),
             ),
         )
         self._conn.commit()

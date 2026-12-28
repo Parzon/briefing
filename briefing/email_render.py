@@ -37,8 +37,9 @@ def render_text(entries: list[dict], date: datetime.date) -> str:
     blocks = []
     for index, entry in enumerate(entries, start=1):
         item = entry["item"]
+        tags = f" [{', '.join(item.tags)}]" if item.tags else ""
         blocks.append(
-            f"{index}. {item.title} ({item.source}, score {entry['score']:.1f})\n"
+            f"{index}. {item.title} ({item.source}, score {entry['score']:.1f}){tags}\n"
             f"   {entry['summary']}\n"
             f"   Why: {entry['reason']}\n"
             f"   {item.url}"
@@ -62,11 +63,14 @@ def render_html(entries: list[dict], date: datetime.date) -> str:
     lines.append("<ol>")
     for entry in entries:
         item = entry["item"]
+        tags = (
+            f" [{html.escape(', '.join(item.tags), quote=True)}]" if item.tags else ""
+        )
         lines.append("<li>")
         lines.append(
             f'<a href="{html.escape(item.url, quote=True)}">'
             f"{html.escape(item.title, quote=True)}</a> "
-            f"({html.escape(item.source, quote=True)}, score {entry['score']:.1f})"
+            f"({html.escape(item.source, quote=True)}, score {entry['score']:.1f}){tags}"
         )
         lines.append(f"<p>{html.escape(entry['summary'], quote=True)}</p>")
         lines.append(f"<p>Why: {html.escape(entry['reason'], quote=True)}</p>")
