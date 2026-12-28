@@ -90,7 +90,77 @@ def html_blocks(html: str) -> list[str]:
     the block is dropped; otherwise it is added. The text after the last tag is a block too.
     Repeated blocks are all kept.
     """
-    raise NotImplementedError
+    class _Parser(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.blocks: list[str] = []
+            self._pieces: list[str] = []
+            self._stack: list[tuple[str, bool]] = []
+
+        def _flush(self):
+            if not self._pieces:
+                return
+            text = "".join(self._pieces)
+            self._pieces = []
+            cleaned: list[str] = []
+            for ch in text:
+                if ch.isspace():
+                    if cleaned and cleaned[-1] != " ":
+                        cleaned.append(" ")
+                else:
+                    cleaned.append(ch)
+            if cleaned and cleaned[-1] == " ":
+                cleaned.pop()
+            block = "".join(cleaned)
+            if block:
+                self.blocks.append(block)
+
+        @staticmethod
+        def _is_hidden(tag: str, attrs) -> bool:
+            if tag in SKIP_TAGS:
+                return True
+            for name, value in attrs:
+                if name == "hidden":
+                    return True
+                if name == "aria-hidden" and value is not None and value.strip().lower() == "true":
+                    return True
+                if name == "role" and value is not None and value.strip().lower() in SKIP_ROLES:
+                    return True
+                if name == "class" and value is not None:
+                    if any(token.lower() in SKIP_CLASSES for token in value.split()):
+                        return True
+                if name == "style" and value is not None:
+                    compact = "".join(ch for ch in value.lower() if not ch.isspace())
+                    if "display:none" in compact or "visibility:hidden" in compact:
+                        return True
+            return False
+
+        def handle_starttag(self, tag, attrs):
+            if tag in AUTO_CLOSE and self._stack and self._stack[-1][0] == tag:
+                self._stack.pop()
+            if tag in BLOCK_TAGS:
+                self._flush()
+            if tag not in VOID_TAGS:
+                self._stack.append((tag, self._is_hidden(tag, attrs)))
+
+        def handle_endtag(self, tag):
+            if tag in BLOCK_TAGS:
+                self._flush()
+            for i in range(len(self._stack) - 1, -1, -1):
+                if self._stack[i][0] == tag:
+                    del self._stack[i:]
+                    break
+
+        def handle_data(self, data):
+            if any(hidden for _, hidden in self._stack):
+                return
+            self._pieces.append(data)
+
+    parser = _Parser()
+    parser.feed(html)
+    parser.close()
+    parser._flush()
+    return parser.blocks
 
 
 def volatile_key(block: str) -> str:
@@ -102,7 +172,10 @@ def volatile_key(block: str) -> str:
     volatile_key("Updated 2026-12-28T09:30:00Z, 1,204 views") == "Updated <date>, <n> views"
     volatile_key("Posted Dec 3, 2026 at 10:30 pm, 3 hours ago") == "Posted <date> at <time>, <ago>"
     """
-    raise NotImplementedError
+    text = block
+    for pattern, replacement in VOLATILE:
+        text = pattern.sub(replacement, text)
+    return text
 
 
 def similarity(a: str, b: str) -> float:
@@ -112,7 +185,12 @@ def similarity(a: str, b: str) -> float:
     Returns len(A & B) / len(A | B), or 0.0 when both sets are empty.
     similarity("Price: $10 per month", "price: $12 per month") == 3 / 5
     """
-    raise NotImplementedError
+    a_words = set(volatile_key(a).lower().split())
+    b_words = set(volatile_key(b).lower().split())
+    union = a_words | b_words
+    if not union:
+        return 0.0
+    return len(a_words & b_words) / len(union)
 
 
 @dataclass(frozen=True)
@@ -148,9 +226,58 @@ def compare(old_blocks: list[str], new_blocks: list[str]) -> list[Change]:
     Order of the result: all "changed" and "added" changes sorted by new_index, then all
     "removed" changes sorted by old_index.
     """
-    raise NotImplementedError
+    old_by_key: dict[str, list[int]] = {}
+    for i, block in enumerate(old_blocks):
+        old_by_key.setdefault(volatile_key(block), []).append(i)
+    new_by_key: dict[str, list[int]] = {}
+    for j, block in enumerate(new_blocks):
+        new_by_key.setdefault(volatile_key(block), []).append(j)
+
+    matched_old: set[int] = set()
+    matched_new: set[int] = set()
+    for key, old_indices in old_by_key.items():
+        new_indices = new_by_key.get(key)
+        if not new_indices:
+            continue
+        for i, j in zip(old_indices, new_indices):
+            matched_old.add(i)
+            matched_new.add(j)
+
+    unmatched_old = [i for i in range(len(old_blocks)) if i not in matched_old]
+    unmatched_new = [j for j in range(len(new_blocks)) if j not in matched_new]
+
+    candidates: list[tuple[float, int, int]] = []
+    for i in unmatched_old:
+        for j in unmatched_new:
+            score = similarity(old_blocks[i], new_blocks[j])
+            if score >= 0.5:
+                candidates.append((score, i, j))
+    candidates.sort(key=lambda c: (-c[0], c[1], c[2]))
+
+    used_old: set[int] = set()
+    used_new: set[int] = set()
+    changed: list[Change] = []
+    for _score, i, j in candidates:
+        if i in used_old or j in used_new:
+            continue
+        used_old.add(i)
+        used_new.add(j)
+        changed.append(Change("changed", old_blocks[i], new_blocks[j], i, j))
+
+    added = [
+        Change("added", None, new_blocks[j], None, j)
+        for j in unmatched_new if j not in used_new
+    ]
+    removed = [
+        Change("removed", old_blocks[i], None, i, None)
+        for i in unmatched_old if i not in used_old
+    ]
+
+    result = sorted(changed + added, key=lambda c: c.new_index)  # type: ignore[arg-type]
+    result.extend(sorted(removed, key=lambda c: c.old_index))  # type: ignore[arg-type]
+    return result
 
 
 def compare_pages(old_html: str, new_html: str) -> list[Change]:
     """compare(html_blocks(old_html), html_blocks(new_html))."""
-    raise NotImplementedError
+    return compare(html_blocks(old_html), html_blocks(new_html))
