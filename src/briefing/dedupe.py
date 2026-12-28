@@ -1,11 +1,52 @@
 """Find items that are the same thing reported twice."""
 
 import re
-from urllib.parse import parse_qsl, urlencode, urlparse
+from dataclasses import dataclass
+from urllib.parse import ParseResult, parse_qsl, urlencode, urlparse
 
 from briefing.models import Item
 
 TRACKING_PARAMS = ("ref", "fbclid", "gclid")  # plus every parameter starting with "utm_"
+
+
+def _strip_www(host: str) -> str:
+    return host[4:] if host.startswith("www.") else host
+
+
+def _host_from_parsed(parsed: ParseResult) -> str:
+    host = (parsed.hostname or "").lower()
+    if not host and parsed.netloc:
+        host = parsed.netloc.rsplit("@", 1)[-1].split(":")[0].lower()
+    return _strip_www(host)
+
+
+def _netloc_from_parsed(parsed: ParseResult) -> str:
+    host = _host_from_parsed(parsed)
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    return f"{host}:{port}" if port else host
+
+
+def _normalized_path(path: str) -> str:
+    if not path or path == "/":
+        return "/"
+    return path.rstrip("/") or "/"
+
+
+def _is_tracking_param(name: str) -> bool:
+    return name in TRACKING_PARAMS or name.startswith("utm_")
+
+
+def _sorted_query_pairs(query: str) -> list[tuple[str, str]]:
+    pairs = [
+        (name, value)
+        for name, value in parse_qsl(query, keep_blank_values=True)
+        if not _is_tracking_param(name)
+    ]
+    pairs.sort(key=lambda pair: pair[0])
+    return pairs
 
 
 def canonical_url(url: str) -> str:
@@ -20,31 +61,37 @@ def canonical_url(url: str) -> str:
     canonical_url("https://example.com") == "https://example.com/"
     """
     parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if not host and parsed.netloc:
-        host = parsed.netloc.rsplit("@", 1)[-1].split(":")[0].lower()
-    if host.startswith("www."):
-        host = host[4:]
-    try:
-        port = parsed.port
-    except ValueError:
-        port = None
-    netloc = host
-    if port:
-        netloc = f"{host}:{port}"
-    path = parsed.path or "/"
-    if path != "/":
-        path = path.rstrip("/") or "/"
-    pairs = parse_qsl(parsed.query, keep_blank_values=True)
-    filtered = [
-        (name, value) for name, value in pairs if name not in TRACKING_PARAMS and not name.startswith("utm_")
-    ]
-    filtered.sort(key=lambda pair: pair[0])
-    query = urlencode(filtered)
-    result = f"https://{netloc}{path}"
-    if query:
-        result = f"{result}?{query}"
-    return result
+    result = f"https://{_netloc_from_parsed(parsed)}{_normalized_path(parsed.path)}"
+    query = urlencode(_sorted_query_pairs(parsed.query))
+    return f"{result}?{query}" if query else result
+
+
+def _arxiv_remainder(host: str, path: str) -> tuple[str, bool] | None:
+    """The part after a recognised arXiv route, plus whether it is a pdf route."""
+    if host == "arxiv.org" and path.startswith("/abs/"):
+        return path[len("/abs/") :], False
+    if host == "arxiv.org" and path.startswith("/pdf/"):
+        return path[len("/pdf/") :], True
+    if host == "huggingface.co" and path.startswith("/papers/"):
+        return path[len("/papers/") :], False
+    return None
+
+
+def _clean_arxiv_remainder(remainder: str, is_pdf: bool) -> str | None:
+    remainder = remainder.rstrip("/")
+    if not remainder:
+        return None
+    if is_pdf and remainder.endswith(".pdf"):
+        remainder = remainder[:-4]
+    return remainder or None
+
+
+def _match_arxiv_id(remainder: str) -> str | None:
+    match = re.fullmatch(r"(\d{4}\.\d{4,5})(?:v\d+)?", remainder)
+    if match:
+        return match.group(1)
+    match = re.fullmatch(r"([A-Za-z][A-Za-z\-]*(?:\.[A-Za-z]+)?/\d{7})(?:v\d+)?", remainder)
+    return match.group(1) if match else None
 
 
 def arxiv_id(url: str) -> str | None:
@@ -55,35 +102,15 @@ def arxiv_id(url: str) -> str | None:
     version such as "v3" is removed. Any other host gives None.
     """
     parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if host.startswith("www."):
-        host = host[4:]
-    path = parsed.path or ""
-    remainder: str | None = None
-    is_pdf = False
-    if host == "arxiv.org" and path.startswith("/abs/"):
-        remainder = path[len("/abs/") :]
-    elif host == "arxiv.org" and path.startswith("/pdf/"):
-        remainder = path[len("/pdf/") :]
-        is_pdf = True
-    elif host == "huggingface.co" and path.startswith("/papers/"):
-        remainder = path[len("/papers/") :]
-    else:
+    host = _strip_www((parsed.hostname or "").lower())
+    extracted = _arxiv_remainder(host, parsed.path or "")
+    if extracted is None:
         return None
-    if not remainder:
+    remainder, is_pdf = extracted
+    cleaned = _clean_arxiv_remainder(remainder, is_pdf)
+    if cleaned is None:
         return None
-    remainder = remainder.rstrip("/")
-    if not remainder:
-        return None
-    if is_pdf and remainder.endswith(".pdf"):
-        remainder = remainder[:-4]
-    match = re.fullmatch(r"(\d{4}\.\d{4,5})(?:v\d+)?", remainder)
-    if match:
-        return match.group(1)
-    match = re.fullmatch(r"([A-Za-z][A-Za-z\-]*(?:\.[A-Za-z]+)?/\d{7})(?:v\d+)?", remainder)
-    if match:
-        return match.group(1)
-    return None
+    return _match_arxiv_id(cleaned)
 
 
 def normalize_title(title: str) -> str:
@@ -93,19 +120,88 @@ def normalize_title(title: str) -> str:
     return re.sub(r"\s+", " ", spaced).strip()
 
 
-def _arxiv_keys(item: Item) -> set:
-    keys = set()
+def _clean_external_arxiv_id(external_id: str) -> str:
+    cleaned = external_id.strip()
+    if cleaned.endswith(".pdf"):
+        cleaned = cleaned[:-4]
+    return re.sub(r"v\d+$", "", cleaned)
+
+
+def _arxiv_keys(item: Item) -> set[str]:
+    keys: set[str] = set()
     aid = arxiv_id(item.url)
     if aid:
         keys.add(aid)
     if item.source == "arxiv" and item.external_id:
-        cleaned = item.external_id.strip()
-        if cleaned.endswith(".pdf"):
-            cleaned = cleaned[:-4]
-        cleaned = re.sub(r"v\d+$", "", cleaned)
+        cleaned = _clean_external_arxiv_id(item.external_id)
         if cleaned:
             keys.add(cleaned)
     return keys
+
+
+@dataclass(frozen=True)
+class _Fingerprint:
+    canonical: str
+    arxiv_keys: frozenset[str]
+    normalized_title: str
+
+
+def _fingerprint(item: Item) -> _Fingerprint:
+    return _Fingerprint(
+        canonical=canonical_url(item.url),
+        arxiv_keys=frozenset(_arxiv_keys(item)),
+        normalized_title=normalize_title(item.title),
+    )
+
+
+def _is_duplicate(first: _Fingerprint, second: _Fingerprint) -> bool:
+    if first.canonical == second.canonical:
+        return True
+    if first.arxiv_keys & second.arxiv_keys:
+        return True
+    return first.normalized_title == second.normalized_title and len(first.normalized_title) >= 20
+
+
+class _UnionFind:
+    """Disjoint sets over positions, merged by attaching the second root to the first."""
+
+    def __init__(self, size: int) -> None:
+        self._parent = list(range(size))
+
+    def find(self, position: int) -> int:
+        while self._parent[position] != position:
+            self._parent[position] = self._parent[self._parent[position]]
+            position = self._parent[position]
+        return position
+
+    def union(self, first: int, second: int) -> None:
+        first_root = self.find(first)
+        second_root = self.find(second)
+        if first_root != second_root:
+            self._parent[second_root] = first_root
+
+
+def _link_duplicates(fingerprints: list[_Fingerprint]) -> _UnionFind:
+    union_find = _UnionFind(len(fingerprints))
+    for first_index in range(len(fingerprints)):
+        for second_index in range(first_index + 1, len(fingerprints)):
+            if _is_duplicate(fingerprints[first_index], fingerprints[second_index]):
+                union_find.union(first_index, second_index)
+    return union_find
+
+
+def _keep_first_with_max_points(items: list[Item], union_find: _UnionFind) -> list[Item]:
+    kept_by_root: dict[int, Item] = {}
+    result: list[Item] = []
+    for index, item in enumerate(items):
+        root = union_find.find(index)
+        kept = kept_by_root.get(root)
+        if kept is None:
+            kept_by_root[root] = item
+            result.append(item)
+        elif item.points > kept.points:
+            kept.points = item.points
+    return result
 
 
 def dedupe(items: list[Item]) -> list[Item]:
@@ -119,41 +215,6 @@ def dedupe(items: list[Item]) -> list[Item]:
     """
     if not items:
         return []
-    canonicals = [canonical_url(item.url) for item in items]
-    arxiv_keys = [_arxiv_keys(item) for item in items]
-    titles = [normalize_title(item.title) for item in items]
-
-    def is_duplicate(i: int, j: int) -> bool:
-        if canonicals[i] == canonicals[j]:
-            return True
-        if arxiv_keys[i] & arxiv_keys[j]:
-            return True
-        if titles[i] == titles[j] and len(titles[i]) >= 20:
-            return True
-        return False
-
-    parent = list(range(len(items)))
-
-    def find(x: int) -> int:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for i in range(len(items)):
-        for j in range(i + 1, len(items)):
-            if is_duplicate(i, j):
-                ri, rj = find(i), find(j)
-                if ri != rj:
-                    parent[rj] = ri
-
-    result: list[Item] = []
-    kept_by_root = {}
-    for index, item in enumerate(items):
-        root = find(index)
-        if root not in kept_by_root:
-            kept_by_root[root] = item
-            result.append(item)
-        elif item.points > kept_by_root[root].points:
-            kept_by_root[root].points = item.points
-    return result
+    fingerprints = [_fingerprint(item) for item in items]
+    union_find = _link_duplicates(fingerprints)
+    return _keep_first_with_max_points(items, union_find)
