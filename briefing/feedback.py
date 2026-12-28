@@ -45,7 +45,7 @@ def decay(age: timedelta, half_life: timedelta) -> float:
         raise ValueError("half_life must be positive")
     if age <= timedelta(0):
         return 1.0
-    return 0.5 ** (age.days / max(half_life.days, 1))
+    return 0.5 ** (age / half_life)
 
 
 def latest_votes(votes: list) -> list:
@@ -57,7 +57,7 @@ def latest_votes(votes: list) -> list:
     best: dict = {}
     for index, vote in enumerate(votes):
         current = best.get(vote.item_id)
-        if current is None or vote.at > votes[current].at:
+        if current is None or vote.at >= votes[current].at:
             best[vote.item_id] = index
     return [votes[index] for index in sorted(best.values())]
 
@@ -75,10 +75,10 @@ def topic_evidence(votes: list, now: datetime, half_life: timedelta) -> dict:
     absent from the result.
     """
     result: dict = {}
-    for vote in latest_votes(votes):
-        if vote.at > now or not vote.topics:
+    for vote in latest_votes([vote for vote in votes if vote.at <= now]):
+        if not vote.topics:
             continue
-        share = decay(now - vote.at, half_life) / len(vote.topics)
+        share = decay(now - vote.at, half_life) / len(dict.fromkeys(vote.topics))
         signed = share if vote.up else -share
         for name in dict.fromkeys(vote.topics):
             evidence, net = result.get(name, (0.0, 0.0))
@@ -121,12 +121,11 @@ def update_weights(weights: dict, votes: list, now: datetime,
     raw: dict = {}
     for topic, weight in weights.items():
         found = evidence.get(topic)
-        if found is not None and found[0] > min_evidence:
+        if found is not None and found[0] >= min_evidence:
             amount, net = found
             raw[topic] = weight * (1 + rate * net / amount)
         else:
             raw[topic] = weight
-    clamped = {topic: min(hi, max(lo, value)) for topic, value in raw.items()}
-    total = sum(clamped.values())
-    factor = len(weights) / total if total else 1.0
-    return {topic: round(value * factor, 6) for topic, value in clamped.items()}
+    raw_total = sum(raw.values())
+    factor = sum(weights.values()) / raw_total if raw_total else 1.0
+    return {topic: round(min(hi, max(lo, value * factor)), 6) for topic, value in raw.items()}
