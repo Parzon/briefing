@@ -1,33 +1,62 @@
 import math
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 from briefing.models import Item
 from briefing.search import Query, SearchIndex, parse_query, tokenize
 
 
 def utc(*a):
-    return datetime(*a, tzinfo=timezone.utc)
+    return datetime(*a, tzinfo=UTC)
 
 
 ITEMS = [
-    Item(source="arxiv", url="https://e.example/0", title="Small models for tool calling",
-         summary="We study how small language models call tools.", published=utc(2026, 12, 20, 9), tags=("cs.CL",)),
-    Item(source="hn", url="https://e.example/1", title="Show HN: a tiny search engine",
-         summary="BM25 ranking over my notes, written for small models.", published=utc(2026, 12, 22, 9)),
-    Item(source="arxiv", url="https://e.example/2", title="A survey of retrieval",
-         summary="Retrieval for small and large models, tool use included.", published=utc(2026, 12, 1, 9),
-         tags=("cs.IR", "cs.CL")),
-    Item(source="rss", url="https://e.example/3", title="Release notes",
-         summary="Version 2 ships faster tool calling.", published=None),
-    Item(source="arxiv", url="https://e.example/4", title="Models, small and large",
-         summary="Comparing sizes.", published=utc(2026, 11, 30, 23), tags=("cs.LG",)),
+    Item(
+        source="arxiv",
+        url="https://e.example/0",
+        title="Small models for tool calling",
+        summary="We study how small language models call tools.",
+        published=utc(2026, 12, 20, 9),
+        tags=("cs.CL",),
+    ),
+    Item(
+        source="hn",
+        url="https://e.example/1",
+        title="Show HN: a tiny search engine",
+        summary="BM25 ranking over my notes, written for small models.",
+        published=utc(2026, 12, 22, 9),
+    ),
+    Item(
+        source="arxiv",
+        url="https://e.example/2",
+        title="A survey of retrieval",
+        summary="Retrieval for small and large models, tool use included.",
+        published=utc(2026, 12, 1, 9),
+        tags=("cs.IR", "cs.CL"),
+    ),
+    Item(
+        source="rss",
+        url="https://e.example/3",
+        title="Release notes",
+        summary="Version 2 ships faster tool calling.",
+        published=None,
+    ),
+    Item(
+        source="arxiv",
+        url="https://e.example/4",
+        title="Models, small and large",
+        summary="Comparing sizes.",
+        published=utc(2026, 11, 30, 23),
+        tags=("cs.LG",),
+    ),
 ]
 
 
 def bm25(items, position, tokens, k1=1.2, b=0.75):
     """The docstring formula, written out plainly."""
+
     def dl(it):
         return 2 * len(tokenize(it.title)) + len(tokenize(it.summary))
+
     n = len(items)
     avgdl = sum(dl(it) for it in items) / n
     it = items[position]
@@ -51,9 +80,15 @@ def test_tokenize():
 
 
 def test_parse_full_query():
-    q = parse_query('small models -survey source:ArXiv tag:cs.CL after:2026-12-01 before:2026-12-31')
-    assert q == Query(terms=("small", "models"), excluded_terms=("survey",), sources=("arxiv",),
-                      tags=("cs.cl",), after=date(2026, 12, 1), before=date(2026, 12, 31))
+    q = parse_query("small models -survey source:ArXiv tag:cs.CL after:2026-12-01 before:2026-12-31")
+    assert q == Query(
+        terms=("small", "models"),
+        excluded_terms=("survey",),
+        sources=("arxiv",),
+        tags=("cs.cl",),
+        after=date(2026, 12, 1),
+        before=date(2026, 12, 31),
+    )
 
 
 def test_parse_quotes_hyphens_and_unknown_fields():
@@ -74,7 +109,7 @@ def test_scores_follow_bm25_and_title_counts_double():
     hits = index.search("tool")
     expected = sorted(((p, bm25(ITEMS, p, ["tool"])) for p in (0, 2, 3)), key=lambda h: -h[1])
     assert hits == expected
-    assert positions(hits)[0] == 0          # the only title match
+    assert positions(hits)[0] == 0  # the only title match
 
 
 def test_every_term_is_required():

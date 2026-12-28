@@ -1,16 +1,23 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from briefing.models import Item
 from briefing.store import Store
 
 
 def utc(*a):
-    return datetime(*a, tzinfo=timezone.utc)
+    return datetime(*a, tzinfo=UTC)
 
 
 def make(n, **kw):
-    base = dict(source="arxiv", url=f"https://arxiv.org/abs/2612.{n:05d}", title=f"Paper {n}", summary="s",
-                published=utc(2026, 12, 20, 12, 0) + timedelta(hours=n), external_id=f"2612.{n:05d}", points=0)
+    base = dict(
+        source="arxiv",
+        url=f"https://arxiv.org/abs/2612.{n:05d}",
+        title=f"Paper {n}",
+        summary="s",
+        published=utc(2026, 12, 20, 12, 0) + timedelta(hours=n),
+        external_id=f"2612.{n:05d}",
+        points=0,
+    )
     base.update(kw)
     return Item(**base)
 
@@ -20,8 +27,14 @@ def test_add_and_get_roundtrip():
     i = s.add(make(1, points=7))
     got = s.get(i)
     assert got.id == i
-    assert (got.source, got.url, got.title, got.summary, got.external_id, got.points) == \
-        ("arxiv", "https://arxiv.org/abs/2612.00001", "Paper 1", "s", "2612.00001", 7)
+    assert (got.source, got.url, got.title, got.summary, got.external_id, got.points) == (
+        "arxiv",
+        "https://arxiv.org/abs/2612.00001",
+        "Paper 1",
+        "s",
+        "2612.00001",
+        7,
+    )
     assert got.published == utc(2026, 12, 20, 13, 0)
     assert got.published.tzinfo is not None
 

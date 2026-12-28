@@ -1,19 +1,23 @@
 import random
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from briefing.models import Item
-from briefing.stories import assign_stories, similarity
 from briefing.store import Store
+from briefing.stories import assign_stories, similarity
 
-T0 = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
 
 
 def put(store, title, hours, source="rss"):
-    item = Item(source=source, url=f"https://{source}.example/{len(title)}/{hours}/{title.replace(' ', '-')}",
-                title=title, published=None if hours is None else T0 + timedelta(hours=hours))
+    item = Item(
+        source=source,
+        url=f"https://{source}.example/{len(title)}/{hours}/{title.replace(' ', '-')}",
+        title=title,
+        published=None if hours is None else T0 + timedelta(hours=hours),
+    )
     item.id = store.add(item)
     return item
 
@@ -47,7 +51,7 @@ def test_items_are_processed_oldest_first():
 def test_only_members_inside_the_window_count():
     s = Store()
     a = put(s, "Gemma 4 released", 0)
-    b = put(s, "Gemma 4 released", 4 * 24)        # four days later: a new story
+    b = put(s, "Gemma 4 released", 4 * 24)  # four days later: a new story
     assign_stories(s, [a, b])
     assert s.story_of(a.id) == 1 and s.story_of(b.id) == 2
 
@@ -111,8 +115,8 @@ def test_three_thousand_five_hundred_items_in_one_call_is_fast():
     items = []
     for n in range(3000):
         title = " ".join(rnd.sample(vocab, 8))
-        items.append(put(s, title, n * 0.12))           # 15 days, 200 items a day
-    for n in range(0, 3000, 6):                           # every 6th item gets a near copy one day later
+        items.append(put(s, title, n * 0.12))  # 15 days, 200 items a day
+    for n in range(0, 3000, 6):  # every 6th item gets a near copy one day later
         copy = items[n].title.split()
         copy[0] = "changed"
         items.append(put(s, " ".join(copy), n * 0.12 + 24))

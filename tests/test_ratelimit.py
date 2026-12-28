@@ -55,7 +55,7 @@ def test_calls_are_spaced_at_least_the_interval_apart():
     for _ in range(5):
         r.wait()
         times.append(c.now)
-    assert all(b - a >= 3.0 - 1e-9 for a, b in zip(times, times[1:]))
+    assert all(b - a >= 3.0 - 1e-9 for a, b in zip(times, times[1:], strict=False))
 
 
 def test_negative_interval_is_rejected():

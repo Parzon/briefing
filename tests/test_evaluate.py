@@ -3,8 +3,14 @@ import random
 
 import pytest
 
-from briefing.evaluate import (Comparison, average_precision, compare_rankers, ndcg_at_k,
-                               precision_at_k, tie_groups)
+from briefing.evaluate import (
+    Comparison,
+    average_precision,
+    compare_rankers,
+    ndcg_at_k,
+    precision_at_k,
+    tie_groups,
+)
 
 SCORES = {"a": 0.9, "b": 0.8, "c": 0.8, "x": 0.95}
 LABELS = {"a": 2, "b": 0, "c": 1, "d": 0}
@@ -21,12 +27,11 @@ def test_precision_at_k_without_ties():
     assert precision_at_k(scores, labels, 1) == pytest.approx(1.0)
     assert precision_at_k(scores, labels, 2) == pytest.approx(0.5)
     assert precision_at_k(scores, labels, 3) == pytest.approx(2 / 3)
-    assert precision_at_k(scores, labels, 10) == pytest.approx(0.2)   # short list: divisor stays k
+    assert precision_at_k(scores, labels, 10) == pytest.approx(0.2)  # short list: divisor stays k
 
 
 def test_precision_at_k_with_a_tie_cut_by_k():
-    assert [precision_at_k(SCORES, LABELS, k) for k in (1, 2, 3, 5)] == \
-        pytest.approx([1.0, 0.75, 2 / 3, 0.4])
+    assert [precision_at_k(SCORES, LABELS, k) for k in (1, 2, 3, 5)] == pytest.approx([1.0, 0.75, 2 / 3, 0.4])
 
 
 def test_average_precision_without_ties_counts_unranked_relevant_items():
