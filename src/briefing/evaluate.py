@@ -27,7 +27,8 @@ three metrics together on one day of 40,000 scored and labelled items must take 
 
 import math
 import random
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -43,33 +44,36 @@ class Comparison:
     share_positive: float
 
 
-def _check_k(k):
+def _check_k(k: int) -> None:
     if isinstance(k, bool) or not isinstance(k, int) or k < 1:
         raise ValueError("k must be an int >= 1")
 
 
-def _validate_labels_and_scores(scores, labels):
+def _validate_grades(labels: dict[str, int]) -> None:
     for grade in labels.values():
         if grade < 0:
             raise ValueError("grade must be >= 0")
+
+
+def _validate_scores(scores: dict[str, int | float]) -> None:
     for score in scores.values():
         if isinstance(score, float) and math.isnan(score):
             raise ValueError("score must not be NaN")
 
 
-def tie_groups(scores: dict, labels: dict) -> list:
-    """The condensed ranking: a list of tie groups, best score first.
+def _validate_labels_and_scores(scores: dict[str, int | float], labels: dict[str, int]) -> None:
+    _validate_grades(labels)
+    _validate_scores(scores)
 
-    Each group is a tuple of item keys sorted in ascending order. Unlabelled items are left
-    out (see the module docstring). Raises ValueError for a NaN score or a negative grade.
 
-    tie_groups({"a": 0.9, "b": 0.8, "c": 0.8, "x": 0.95}, {"a": 2, "b": 0, "c": 1, "d": 0})
-        == [("a",), ("b", "c")]
-    """
-    _validate_labels_and_scores(scores, labels)
+def _ranked_labelled(scores: dict[str, int | float], labels: dict[str, int]) -> list[tuple[int | float, str]]:
     ranked = [(score, key) for key, score in scores.items() if key in labels]
     ranked.sort(key=lambda item: item[0], reverse=True)
-    groups = []
+    return ranked
+
+
+def _group_ranked(ranked: list[tuple[int | float, str]]) -> list[tuple[str, ...]]:
+    groups: list[tuple[str, ...]] = []
     start = 0
     while start < len(ranked):
         end = start + 1
@@ -81,7 +85,24 @@ def tie_groups(scores: dict, labels: dict) -> list:
     return groups
 
 
-def precision_at_k(scores: dict, labels: dict, k: int) -> float:
+def _relevant_in_group(group: tuple[str, ...], labels: dict[str, int]) -> int:
+    return sum(1 for key in group if labels[key] > 0)
+
+
+def tie_groups(scores: dict[str, int | float], labels: dict[str, int]) -> list[tuple[str, ...]]:
+    """The condensed ranking: a list of tie groups, best score first.
+
+    Each group is a tuple of item keys sorted in ascending order. Unlabelled items are left
+    out (see the module docstring). Raises ValueError for a NaN score or a negative grade.
+
+    tie_groups({"a": 0.9, "b": 0.8, "c": 0.8, "x": 0.95}, {"a": 2, "b": 0, "c": 1, "d": 0})
+        == [("a",), ("b", "c")]
+    """
+    _validate_labels_and_scores(scores, labels)
+    return _group_ranked(_ranked_labelled(scores, labels))
+
+
+def precision_at_k(scores: dict[str, int | float], labels: dict[str, int], k: int) -> float:
     """Share of relevant items among the first k positions of the condensed ranking.
 
     P@k = (1/k) * sum over groups of r * c / g, where g is the group's size, r the number of
@@ -95,20 +116,43 @@ def precision_at_k(scores: dict, labels: dict, k: int) -> float:
     """
     _check_k(k)
     total = 0.0
-    s = 0
+    position_before = 0
     for group in tie_groups(scores, labels):
-        if s >= k:
+        if position_before >= k:
             break
-        g = len(group)
-        c = min(g, k - s)
-        r = sum(1 for key in group if labels[key] > 0)
-        if r:
-            total += r * c / g
-        s += g
+        group_size = len(group)
+        positions_in_k = min(group_size, k - position_before)
+        relevant = _relevant_in_group(group, labels)
+        if relevant:
+            total += relevant * positions_in_k / group_size
+        position_before += group_size
     return total / k
 
 
-def average_precision(scores: dict, labels: dict) -> float:
+def _group_average_precision_contribution(
+    group: tuple[str, ...],
+    labels: dict[str, int],
+    position_before: int,
+    relevant_before: int,
+) -> tuple[float, int]:
+    group_size = len(group)
+    relevant = _relevant_in_group(group, labels)
+    if not relevant:
+        return 0.0, 0
+    if group_size == 1:
+        return (relevant / group_size) * (relevant_before + 1) / (position_before + 1), relevant
+    coefficient = (relevant - 1) / (group_size - 1)
+    total = 0.0
+    for position in range(1, group_size + 1):
+        total += (
+            (relevant / group_size)
+            * (relevant_before + 1 + (position - 1) * coefficient)
+            / (position_before + position)
+        )
+    return total, relevant
+
+
+def average_precision(scores: dict[str, int | float], labels: dict[str, int]) -> float:
     """Average precision of the condensed ranking, averaged over the orders of tied items.
 
     R = number of items in `labels` with a grade above 0, ranked or not. When R == 0 the
@@ -129,24 +173,65 @@ def average_precision(scores: dict, labels: dict) -> float:
     if total_relevant == 0:
         return 0.0
     total = 0.0
-    s = 0
-    before = 0
+    position_before = 0
+    relevant_before = 0
     for group in groups:
-        g = len(group)
-        r = sum(1 for key in group if labels[key] > 0)
-        if r:
-            if g == 1:
-                total += (r / g) * (before + 1) / (s + 1)
-            else:
-                coeff = (r - 1) / (g - 1)
-                for j in range(1, g + 1):
-                    total += (r / g) * (before + 1 + (j - 1) * coeff) / (s + j)
-            before += r
-        s += g
+        contribution, relevant = _group_average_precision_contribution(
+            group, labels, position_before, relevant_before
+        )
+        total += contribution
+        relevant_before += relevant
+        position_before += len(group)
     return total / total_relevant
 
 
-def ndcg_at_k(scores: dict, labels: dict, k: int) -> float:
+@dataclass
+class _GainCache:
+    _values: dict[int, int] = field(default_factory=dict)
+
+    def gain(self, grade: int) -> int:
+        try:
+            return self._values[grade]
+        except KeyError:
+            value = 2**grade - 1
+            self._values[grade] = value
+            return value
+
+
+def _discount_table(limit: int) -> list[float]:
+    discounts = [0.0] * (limit + 2)
+    for position in range(1, limit + 1):
+        discounts[position] = 1.0 / math.log2(position + 1)
+    return discounts
+
+
+def _ideal_dcg(labels: dict[str, int], k: int, discounts: list[float], gain_cache: _GainCache) -> float:
+    idcg = 0.0
+    for index, grade in enumerate(sorted(labels.values(), reverse=True)[:k], start=1):
+        idcg += gain_cache.gain(grade) * discounts[index]
+    return idcg
+
+
+def _actual_dcg(
+    groups: list[tuple[str, ...]],
+    labels: dict[str, int],
+    k: int,
+    discounts: list[float],
+    gain_cache: _GainCache,
+) -> float:
+    dcg = 0.0
+    position_before = 0
+    for group in groups:
+        if position_before >= k:
+            break
+        end = min(position_before + len(group), k)
+        mean_gain = sum(gain_cache.gain(labels[key]) for key in group) / len(group)
+        dcg += mean_gain * sum(discounts[position_before + 1 : end + 1])
+        position_before += len(group)
+    return dcg
+
+
+def ndcg_at_k(scores: dict[str, int | float], labels: dict[str, int], k: int) -> float:
     """Normalised discounted cumulative gain at k, with graded labels.
 
     gain(grade) = 2**grade - 1 and discount(p) = 1 / log2(p + 1) for position p.
@@ -165,43 +250,97 @@ def ndcg_at_k(scores: dict, labels: dict, k: int) -> float:
     groups = tie_groups(scores, labels)
     ranked_count = sum(len(group) for group in groups)
     limit = min(k, max(ranked_count, len(labels)))
-    discounts = [0.0] * (limit + 2)
-    for p in range(1, limit + 1):
-        discounts[p] = 1.0 / math.log2(p + 1)
-
-    gain_cache = {}
-
-    def gain(grade):
-        try:
-            return gain_cache[grade]
-        except KeyError:
-            value = 2**grade - 1
-            gain_cache[grade] = value
-            return value
-
-    idcg = 0.0
-    for index, grade in enumerate(sorted(labels.values(), reverse=True)[:k], start=1):
-        idcg += gain(grade) * discounts[index]
+    discounts = _discount_table(limit)
+    gain_cache = _GainCache()
+    idcg = _ideal_dcg(labels, k, discounts, gain_cache)
     if idcg == 0:
         return 0.0
+    return _actual_dcg(groups, labels, k, discounts, gain_cache) / idcg
 
-    dcg = 0.0
-    s = 0
-    for group in groups:
-        if s >= k:
-            break
-        end = min(s + len(group), k)
-        mean_gain = sum(gain(labels[key]) for key in group) / len(group)
-        dcg += mean_gain * sum(discounts[s + 1 : end + 1])
-        s += len(group)
-    return dcg / idcg
+
+@dataclass
+class _DayValues:
+    values_a: list[float]
+    values_b: list[float]
+    diffs: list[float]
+
+
+def _validate_compare_arguments(
+    scores_a: list[dict[str, int | float]],
+    scores_b: list[dict[str, int | float]],
+    labels: list[dict[str, int]],
+    n_resamples: int,
+    confidence: float,
+) -> None:
+    if len(scores_a) != len(scores_b) or len(scores_a) != len(labels):
+        raise ValueError("scores_a, scores_b and labels must have the same length")
+    if isinstance(n_resamples, bool) or not isinstance(n_resamples, int) or n_resamples < 1:
+        raise ValueError("n_resamples must be an int >= 1")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 < confidence < 1:
+        raise ValueError("confidence must be strictly between 0 and 1")
+
+
+def _kept_day_indexes(labels: list[dict[str, int]]) -> list[int]:
+    kept: list[int] = []
+    for index, day_labels in enumerate(labels):
+        has_relevant = False
+        for grade in day_labels.values():
+            if grade < 0:
+                raise ValueError("grade must be >= 0")
+            if grade > 0:
+                has_relevant = True
+        if has_relevant:
+            kept.append(index)
+    return kept
+
+
+def _evaluate_kept_days(
+    scores_a: list[dict[str, int | float]],
+    scores_b: list[dict[str, int | float]],
+    labels: list[dict[str, int]],
+    kept: list[int],
+    metric: Callable[[dict[str, int | float], dict[str, int]], float],
+) -> _DayValues:
+    values_a: list[float] = []
+    values_b: list[float] = []
+    diffs: list[float] = []
+    for index in kept:
+        value_a = metric(scores_a[index], labels[index])
+        value_b = metric(scores_b[index], labels[index])
+        values_a.append(value_a)
+        values_b.append(value_b)
+        diffs.append(value_a - value_b)
+    return _DayValues(values_a=values_a, values_b=values_b, diffs=diffs)
+
+
+def _bootstrap_means(diffs: list[float], rng: random.Random, n_resamples: int) -> list[float]:
+    day_count = len(diffs)
+    recorded: list[float] = []
+    for _ in range(n_resamples):
+        total = 0.0
+        for _ in range(day_count):
+            total += diffs[rng.randrange(day_count)]
+        recorded.append(total / day_count)
+    return recorded
+
+
+def _percentile(ordered: list[float], probability: float) -> float:
+    size = len(ordered)
+    position = (size - 1) * probability
+    lower = math.floor(position)
+    upper = min(lower + 1, size - 1)
+    return ordered[lower] + (position - lower) * (ordered[upper] - ordered[lower])
+
+
+def _mean(values: list[float]) -> float:
+    return sum(values) / len(values)
 
 
 def compare_rankers(
-    scores_a: list,
-    scores_b: list,
-    labels: list,
-    metric,
+    scores_a: list[dict[str, int | float]],
+    scores_b: list[dict[str, int | float]],
+    labels: list[dict[str, int]],
+    metric: Callable[[dict[str, int | float], dict[str, int]], float],
     rng: random.Random,
     n_resamples: int = 1000,
     confidence: float = 0.95,
@@ -233,67 +372,19 @@ def compare_rankers(
     ValueError is raised before metric is first called. Performance: with 300 kept days of 50 items each, n_resamples=3000 and
     metric = ndcg_at_k(s, l, 10), the call must finish in under 5 seconds.
     """
-    if len(scores_a) != len(scores_b) or len(scores_a) != len(labels):
-        raise ValueError("scores_a, scores_b and labels must have the same length")
-    if isinstance(n_resamples, bool) or not isinstance(n_resamples, int) or n_resamples < 1:
-        raise ValueError("n_resamples must be an int >= 1")
-    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 < confidence < 1:
-        raise ValueError("confidence must be strictly between 0 and 1")
-
-    kept = []
-    for i, day_labels in enumerate(labels):
-        has_relevant = False
-        for grade in day_labels.values():
-            if grade < 0:
-                raise ValueError("grade must be >= 0")
-            if grade > 0:
-                has_relevant = True
-        if has_relevant:
-            kept.append(i)
-    n = len(kept)
-    if n == 0:
+    _validate_compare_arguments(scores_a, scores_b, labels, n_resamples, confidence)
+    kept = _kept_day_indexes(labels)
+    if not kept:
         raise ValueError("no days with a grade above 0")
-
-    values_a = []
-    values_b = []
-    diffs = []
-    for i in kept:
-        a = metric(scores_a[i], labels[i])
-        b = metric(scores_b[i], labels[i])
-        values_a.append(a)
-        values_b.append(b)
-        diffs.append(a - b)
-
-    mean_a = sum(values_a) / n
-    mean_b = sum(values_b) / n
-    mean_diff = sum(diffs) / n
-
-    recorded = []
-    for _ in range(n_resamples):
-        total = 0.0
-        for _ in range(n):
-            total += diffs[rng.randrange(n)]
-        recorded.append(total / n)
-
+    day_values = _evaluate_kept_days(scores_a, scores_b, labels, kept, metric)
+    recorded = _bootstrap_means(day_values.diffs, rng, n_resamples)
     ordered = sorted(recorded)
-    size = len(ordered)
-
-    def percentile(p):
-        h = (size - 1) * p
-        f = math.floor(h)
-        c = min(f + 1, size - 1)
-        return ordered[f] + (h - f) * (ordered[c] - ordered[f])
-
-    low = percentile((1 - confidence) / 2)
-    high = percentile((1 + confidence) / 2)
-    share_positive = sum(1 for value in recorded if value > 0) / size
-
     return Comparison(
-        n_days=n,
-        mean_a=mean_a,
-        mean_b=mean_b,
-        mean_diff=mean_diff,
-        low=low,
-        high=high,
-        share_positive=share_positive,
+        n_days=len(kept),
+        mean_a=_mean(day_values.values_a),
+        mean_b=_mean(day_values.values_b),
+        mean_diff=_mean(day_values.diffs),
+        low=_percentile(ordered, (1 - confidence) / 2),
+        high=_percentile(ordered, (1 + confidence) / 2),
+        share_positive=sum(1 for value in recorded if value > 0) / len(ordered),
     )
