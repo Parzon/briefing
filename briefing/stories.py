@@ -37,7 +37,11 @@ def similarity(a: str, b: str) -> float:
 
     similarity("Gemma 4 released", "Gemma 4 is released today") == 0.6
     """
-    raise NotImplementedError
+    a_tokens = tokens(a)
+    b_tokens = tokens(b)
+    if not a_tokens or not b_tokens:
+        return 0.0
+    return len(a_tokens & b_tokens) / len(a_tokens | b_tokens)
 
 
 def assign_stories(store, items) -> dict:
@@ -81,4 +85,107 @@ def assign_stories(store, items) -> dict:
     compare a new item only with members that share at least one token with it (a dict from
     token to members helps) and lie inside its window.
     """
-    raise NotImplementedError
+    items = list(items)
+    db_by_id = {item.id: item for item in store.all()}
+    for item in items:
+        item_id = getattr(item, "id", None)
+        if (
+            not isinstance(item_id, int)
+            or isinstance(item_id, bool)
+            or item_id not in db_by_id
+        ):
+            raise ValueError(f"unknown item id: {item_id!r}")
+
+    dated = []
+    seen = set()
+    for item in items:
+        if item.published is None:
+            continue
+        if item.id in seen:
+            continue
+        seen.add(item.id)
+        dated.append(item)
+    dated.sort(key=lambda item: (item.published, item.id))
+    if not dated:
+        return {}
+
+    initial = store.story_assignments()
+    current = dict(initial)
+    initial_next = store.next_story_id()
+    next_id = initial_next
+
+    story_members: dict[int, set[int]] = {}
+    member_tokens: dict[int, frozenset] = {}
+    member_published: dict[int, object] = {}
+    token_index: dict[str, list[int]] = {}
+
+    def add_member(item_id, token_set, published):
+        member_tokens[item_id] = token_set
+        member_published[item_id] = published
+        for tok in token_set:
+            token_index.setdefault(tok, []).append(item_id)
+
+    for item_id, story_id in initial.items():
+        story_members.setdefault(story_id, set()).add(item_id)
+        db_item = db_by_id.get(item_id)
+        if db_item is not None and db_item.published is not None:
+            add_member(item_id, tokens(db_item.title), db_item.published)
+
+    for item in dated:
+        if item.id in current:
+            continue
+        x_tokens = tokens(item.title)
+        matched = set()
+        if x_tokens:
+            candidates = set()
+            for tok in x_tokens:
+                posting = token_index.get(tok)
+                if posting:
+                    candidates.update(posting)
+            for candidate_id in candidates:
+                candidate_published = member_published.get(candidate_id)
+                if candidate_published is None:
+                    continue
+                if abs(candidate_published - item.published) > WINDOW:
+                    continue
+                candidate_tokens = member_tokens.get(candidate_id)
+                if not candidate_tokens:
+                    continue
+                if min(len(x_tokens), len(candidate_tokens)) / max(
+                    len(x_tokens), len(candidate_tokens)
+                ) < THRESHOLD:
+                    continue
+                inter = len(x_tokens & candidate_tokens)
+                if inter / (len(x_tokens) + len(candidate_tokens) - inter) >= THRESHOLD:
+                    matched.add(current[candidate_id])
+
+        if not matched:
+            story_id = next_id
+            next_id += 1
+        elif len(matched) == 1:
+            story_id = next(iter(matched))
+        else:
+            story_id = min(matched)
+            for other in matched:
+                if other == story_id:
+                    continue
+                for member_id in list(story_members.get(other, ())):
+                    current[member_id] = story_id
+                    story_members.setdefault(story_id, set()).add(member_id)
+                story_members.pop(other, None)
+
+        current[item.id] = story_id
+        story_members.setdefault(story_id, set()).add(item.id)
+        add_member(item.id, x_tokens, item.published)
+
+    changed = {
+        item_id: story_id
+        for item_id, story_id in current.items()
+        if initial.get(item_id) != story_id
+    }
+    if changed or next_id != initial_next:
+        store.set_story_assignments(
+            changed,
+            next_story_id=next_id if next_id != initial_next else None,
+        )
+    return {item.id: current[item.id] for item in dated}
