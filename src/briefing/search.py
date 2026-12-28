@@ -11,7 +11,8 @@ Everything here is deterministic and uses the standard library only.
 
 import math
 import re
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
 from briefing.models import Item
@@ -42,14 +43,131 @@ class Query:
     before:           keep items published strictly before this UTC date (None = no limit)
     """
 
-    terms: tuple = ()
-    phrases: tuple = ()
-    excluded_terms: tuple = ()
-    excluded_phrases: tuple = ()
-    sources: tuple = ()
-    tags: tuple = ()
+    terms: tuple[str, ...] = ()
+    phrases: tuple[tuple[str, ...], ...] = ()
+    excluded_terms: tuple[str, ...] = ()
+    excluded_phrases: tuple[tuple[str, ...], ...] = ()
+    sources: tuple[str, ...] = ()
+    tags: tuple[str, ...] = ()
     after: date | None = None
     before: date | None = None
+
+
+@dataclass
+class _QueryBuilder:
+    """Parts of a query collected while scanning, before first-seen de-duplication."""
+
+    terms: list[str] = field(default_factory=list)
+    phrases: list[tuple[str, ...]] = field(default_factory=list)
+    excluded_terms: list[str] = field(default_factory=list)
+    excluded_phrases: list[tuple[str, ...]] = field(default_factory=list)
+    sources: list[str] = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)
+    after: date | None = None
+    before: date | None = None
+
+
+def _build_query(builder: _QueryBuilder) -> Query:
+    return Query(
+        terms=tuple(dict.fromkeys(builder.terms)),
+        phrases=tuple(dict.fromkeys(builder.phrases)),
+        excluded_terms=tuple(dict.fromkeys(builder.excluded_terms)),
+        excluded_phrases=tuple(dict.fromkeys(builder.excluded_phrases)),
+        sources=tuple(dict.fromkeys(builder.sources)),
+        tags=tuple(dict.fromkeys(builder.tags)),
+        after=builder.after,
+        before=builder.before,
+    )
+
+
+def _add_tokens(builder: _QueryBuilder, tokens: list[str], *, excluded: bool) -> None:
+    if not tokens:
+        return
+    if len(tokens) == 1:
+        if excluded:
+            builder.excluded_terms.append(tokens[0])
+        else:
+            builder.terms.append(tokens[0])
+        return
+    phrase = tuple(tokens)
+    if excluded:
+        builder.excluded_phrases.append(phrase)
+    else:
+        builder.phrases.append(phrase)
+
+
+def _parse_date_value(value: str) -> date | None:
+    if len(value) != 10 or value[4] != "-" or value[7] != "-":
+        return None
+    if not all("0" <= value[index] <= "9" for index in (0, 1, 2, 3, 5, 6, 8, 9)):
+        return None
+    try:
+        return date(int(value[0:4]), int(value[5:7]), int(value[8:10]))
+    except ValueError:
+        return None
+
+
+def _apply_date_field(builder: _QueryBuilder, field_name: str, value: str) -> None:
+    parsed = _parse_date_value(value)
+    if parsed is None:
+        return
+    if field_name == "after":
+        builder.after = parsed
+    else:
+        builder.before = parsed
+
+
+def _add_field_value(builder: _QueryBuilder, field_name: str, value: str) -> None:
+    if value == "":
+        return
+    if field_name == "source":
+        builder.sources.append(value.lower())
+    elif field_name == "tag":
+        builder.tags.append(value.lower())
+    else:
+        _apply_date_field(builder, field_name, value)
+
+
+def _handle_field_chunk(builder: _QueryBuilder, chunk: str) -> bool:
+    if ":" not in chunk:
+        return False
+    name, _, value = chunk.partition(":")
+    field_name = name.lower()
+    if field_name not in ("source", "tag", "after", "before"):
+        return False
+    _add_field_value(builder, field_name, value)
+    return True
+
+
+def _handle_chunk(builder: _QueryBuilder, chunk: str, next_character: str | None) -> bool:
+    """Handle one unquoted chunk; report whether a following quoted part is negated."""
+    if chunk == "-":
+        return next_character == '"'
+    if chunk.startswith("-"):
+        _add_tokens(builder, tokenize(chunk[1:]), excluded=True)
+        return False
+    if _handle_field_chunk(builder, chunk):
+        return False
+    _add_tokens(builder, tokenize(chunk), excluded=False)
+    return False
+
+
+def _handle_quoted_part(builder: _QueryBuilder, content: str, negated: bool) -> None:
+    _add_tokens(builder, tokenize(content), excluded=negated)
+
+
+def _read_chunk(text: str, start: int) -> tuple[str, int]:
+    end = start
+    while end < len(text) and not text[end].isspace() and text[end] != '"':
+        end += 1
+    return text[start:end], end
+
+
+def _read_quoted(text: str, start: int) -> tuple[str, int]:
+    end = text.find('"', start + 1)
+    if end == -1:
+        return text[start + 1 :], len(text)
+    return text[start + 1 : end], end + 1
 
 
 def parse_query(text: str) -> Query:
@@ -92,128 +210,173 @@ def parse_query(text: str) -> Query:
     Field names are case-insensitive (`SOURCE:ArXiv` gives the source "arxiv").
     A term that is both required and excluded stays in both tuples.
     """
-    terms: list[str] = []
-    phrases: list[tuple] = []
-    excluded_terms: list[str] = []
-    excluded_phrases: list[tuple] = []
-    sources: list[str] = []
-    tags: list[str] = []
-    seen_terms: set = set()
-    seen_phrases: set = set()
-    seen_excluded_terms: set = set()
-    seen_excluded_phrases: set = set()
-    seen_sources: set = set()
-    seen_tags: set = set()
-    after: date | None = None
-    before: date | None = None
-
-    def _add_required(tokens: list[str]) -> None:
-        if len(tokens) == 1:
-            if tokens[0] not in seen_terms:
-                seen_terms.add(tokens[0])
-                terms.append(tokens[0])
-        elif len(tokens) >= 2:
-            phrase = tuple(tokens)
-            if phrase not in seen_phrases:
-                seen_phrases.add(phrase)
-                phrases.append(phrase)
-
-    def _add_excluded(tokens: list[str]) -> None:
-        if len(tokens) == 1:
-            if tokens[0] not in seen_excluded_terms:
-                seen_excluded_terms.add(tokens[0])
-                excluded_terms.append(tokens[0])
-        elif len(tokens) >= 2:
-            phrase = tuple(tokens)
-            if phrase not in seen_excluded_phrases:
-                seen_excluded_phrases.add(phrase)
-                excluded_phrases.append(phrase)
-
-    def _valid_date(value: str) -> date | None:
-        if len(value) != 10 or value[4] != "-" or value[7] != "-":
-            return None
-        for idx in (0, 1, 2, 3, 5, 6, 8, 9):
-            if not ("0" <= value[idx] <= "9"):
-                return None
-        try:
-            return date(int(value[0:4]), int(value[5:7]), int(value[8:10]))
-        except ValueError:
-            return None
-
-    i = 0
-    n = len(text)
+    builder = _QueryBuilder()
     negate_next_quoted = False
-    while i < n:
-        ch = text[i]
-        if ch.isspace():
-            i += 1
+    position = 0
+    while position < len(text):
+        character = text[position]
+        if character.isspace():
+            position += 1
             continue
-        if ch == '"':
-            end = text.find('"', i + 1)
-            if end == -1:
-                content = text[i + 1 :]
-                i = n
-            else:
-                content = text[i + 1 : end]
-                i = end + 1
-            tokens = tokenize(content)
-            if negate_next_quoted:
-                negate_next_quoted = False
-                _add_excluded(tokens)
-            else:
-                _add_required(tokens)
+        if character == '"':
+            content, position = _read_quoted(text, position)
+            _handle_quoted_part(builder, content, negated=negate_next_quoted)
+            negate_next_quoted = False
             continue
-        # Chunk: maximal run of non-whitespace, non-quote characters.
-        j = i
-        while j < n and not text[j].isspace() and text[j] != '"':
-            j += 1
-        chunk = text[i:j]
-        next_ch = text[j] if j < n else None
-        i = j
-        if chunk == "-":
-            if next_ch == '"':
-                negate_next_quoted = True
-            continue
-        if chunk.startswith("-"):
-            _add_excluded(tokenize(chunk[1:]))
-            continue
-        if ":" in chunk:
-            name, _, value = chunk.partition(":")
-            field = name.lower()
-            if field in ("source", "tag", "after", "before"):
-                if value == "":
-                    continue
-                if field == "source":
-                    lowered = value.lower()
-                    if lowered not in seen_sources:
-                        seen_sources.add(lowered)
-                        sources.append(lowered)
-                elif field == "tag":
-                    lowered = value.lower()
-                    if lowered not in seen_tags:
-                        seen_tags.add(lowered)
-                        tags.append(lowered)
-                elif field == "after":
-                    parsed = _valid_date(value)
-                    if parsed is not None:
-                        after = parsed
-                else:  # before
-                    parsed = _valid_date(value)
-                    if parsed is not None:
-                        before = parsed
-                continue
-        _add_required(tokenize(chunk))
+        chunk, position = _read_chunk(text, position)
+        next_character = text[position] if position < len(text) else None
+        negate_next_quoted = _handle_chunk(builder, chunk, next_character)
+    return _build_query(builder)
 
-    return Query(
-        terms=tuple(terms),
-        phrases=tuple(phrases),
-        excluded_terms=tuple(excluded_terms),
-        excluded_phrases=tuple(excluded_phrases),
-        sources=tuple(sources),
-        tags=tuple(tags),
-        after=after,
-        before=before,
+
+@dataclass(frozen=True)
+class _IndexedItem:
+    """The parts of one item the index needs, copied at build time."""
+
+    title_tokens: list[str]
+    summary_tokens: list[str]
+    term_frequencies: dict[str, int]
+    document_length: int
+    source_lower: str
+    tags_lower: set[str]
+    published: datetime | None
+    published_date: date | None
+
+
+def _term_frequencies(title_tokens: list[str], summary_tokens: list[str]) -> dict[str, int]:
+    frequencies: dict[str, int] = {}
+    for token in title_tokens:
+        frequencies[token] = frequencies.get(token, 0) + 2
+    for token in summary_tokens:
+        frequencies[token] = frequencies.get(token, 0) + 1
+    return frequencies
+
+
+def _published_utc(published: datetime | None) -> tuple[datetime | None, date | None]:
+    if published is None:
+        return None, None
+    published_utc = published.replace(tzinfo=UTC) if published.tzinfo is None else published.astimezone(UTC)
+    return published_utc, published_utc.date()
+
+
+def _indexed_item(item: Item) -> _IndexedItem:
+    title_tokens = tokenize(item.title)
+    summary_tokens = tokenize(item.summary)
+    published, published_date = _published_utc(item.published)
+    return _IndexedItem(
+        title_tokens=title_tokens,
+        summary_tokens=summary_tokens,
+        term_frequencies=_term_frequencies(title_tokens, summary_tokens),
+        document_length=2 * len(title_tokens) + len(summary_tokens),
+        source_lower=item.source.lower() if isinstance(item.source, str) else item.source,
+        tags_lower={tag.lower() for tag in item.tags if isinstance(tag, str)},
+        published=published,
+        published_date=published_date,
     )
+
+
+def _build_postings(entries: list[_IndexedItem]) -> dict[str, set[int]]:
+    postings: dict[str, set[int]] = {}
+    for position, entry in enumerate(entries):
+        for token in entry.term_frequencies:
+            posting = postings.get(token)
+            if posting is None:
+                postings[token] = {position}
+            else:
+                posting.add(position)
+    return postings
+
+
+def _compute_idf(postings: dict[str, set[int]], item_count: int) -> dict[str, float]:
+    return {
+        token: math.log(1 + (item_count - len(posting) + 0.5) / (len(posting) + 0.5))
+        for token, posting in postings.items()
+    }
+
+
+@dataclass(frozen=True)
+class _SearchCriteria:
+    """A query normalised for matching and scoring, with defaults resolved once."""
+
+    scored_tokens: tuple[str, ...]
+    phrases: tuple[tuple[str, ...], ...]
+    excluded_terms: frozenset[str]
+    excluded_phrases: tuple[tuple[str, ...], ...]
+    sources: frozenset[str] | None
+    tags: tuple[str, ...]
+    after: date | None
+    before: date | None
+
+
+def _make_search_criteria(query: Query) -> _SearchCriteria:
+    return _SearchCriteria(
+        scored_tokens=tuple(
+            dict.fromkeys([*query.terms, *(token for phrase in query.phrases for token in phrase)])
+        ),
+        phrases=query.phrases,
+        excluded_terms=frozenset(query.excluded_terms),
+        excluded_phrases=query.excluded_phrases,
+        sources=frozenset(source.lower() for source in query.sources) if query.sources else None,
+        tags=tuple(tag.lower() for tag in query.tags) if query.tags else (),
+        after=query.after,
+        before=query.before,
+    )
+
+
+def _has_phrase(sequence: list[str], phrase: Sequence[str]) -> bool:
+    phrase_length = len(phrase)
+    if phrase_length == 0:
+        return True
+    if phrase_length > len(sequence):
+        return False
+    first = phrase[0]
+    phrase_tuple = tuple(phrase)
+    for start in range(len(sequence) - phrase_length + 1):
+        if sequence[start] == first and tuple(sequence[start : start + phrase_length]) == phrase_tuple:
+            return True
+    return False
+
+
+def _has_any_phrase(entry: _IndexedItem, phrases: tuple[tuple[str, ...], ...]) -> bool:
+    return any(
+        _has_phrase(entry.title_tokens, phrase) or _has_phrase(entry.summary_tokens, phrase)
+        for phrase in phrases
+    )
+
+
+def _contains_all_scored(entry: _IndexedItem, criteria: _SearchCriteria) -> bool:
+    return all(token in entry.term_frequencies for token in criteria.scored_tokens)
+
+
+def _matches_all_phrases(entry: _IndexedItem, criteria: _SearchCriteria) -> bool:
+    return all(
+        _has_phrase(entry.title_tokens, phrase) or _has_phrase(entry.summary_tokens, phrase)
+        for phrase in criteria.phrases
+    )
+
+
+def _passes_date_limits(entry: _IndexedItem, criteria: _SearchCriteria) -> bool:
+    if criteria.after is None and criteria.before is None:
+        return True
+    if entry.published_date is None:
+        return False
+    return (criteria.after is None or entry.published_date >= criteria.after) and (
+        criteria.before is None or entry.published_date < criteria.before
+    )
+
+
+def _passes_filters(entry: _IndexedItem, criteria: _SearchCriteria) -> bool:
+    if criteria.sources is not None and entry.source_lower not in criteria.sources:
+        return False
+    if any(tag not in entry.tags_lower for tag in criteria.tags):
+        return False
+    return _passes_date_limits(entry, criteria)
+
+
+def _passes_exclusions(entry: _IndexedItem, criteria: _SearchCriteria) -> bool:
+    if any(token in entry.term_frequencies for token in criteria.excluded_terms):
+        return False
+    return not (criteria.excluded_phrases and _has_any_phrase(entry, criteria.excluded_phrases))
 
 
 class SearchIndex:
@@ -265,58 +428,55 @@ class SearchIndex:
         self.b = b
         # Copy everything needed into our own structures, so later changes
         # to the caller's list (or to the items' fields) have no effect.
-        self._title_tokens: list[list[str]] = []
-        self._summary_tokens: list[list[str]] = []
-        self._tf: list[dict[str, int]] = []
-        self._dl: list[int] = []
-        self._source_lower: list[str] = []
-        self._tags_lower: list[set[str]] = []
-        self._published: list[datetime | None] = []
-        self._published_date: list[date | None] = []
-        self._postings: dict[str, set[int]] = {}
+        self._entries = [_indexed_item(item) for item in items]
+        self._postings = _build_postings(self._entries)
+        self._n = len(self._entries)
+        self._avgdl = sum(entry.document_length for entry in self._entries) / self._n if self._n else 0.0
+        self._idf = _compute_idf(self._postings, self._n)
 
-        total_dl = 0
-        for position, item in enumerate(items):
-            title_tokens = tokenize(item.title)
-            summary_tokens = tokenize(item.summary)
-            tf: dict[str, int] = {}
-            for tok in title_tokens:
-                tf[tok] = tf.get(tok, 0) + 2
-            for tok in summary_tokens:
-                tf[tok] = tf.get(tok, 0) + 1
-            dl = 2 * len(title_tokens) + len(summary_tokens)
-            total_dl += dl
-            self._title_tokens.append(title_tokens)
-            self._summary_tokens.append(summary_tokens)
-            self._tf.append(tf)
-            self._dl.append(dl)
-            self._source_lower.append(item.source.lower() if isinstance(item.source, str) else item.source)
-            self._tags_lower.append({t.lower() for t in item.tags if isinstance(t, str)})
-            published = item.published
-            if published is None:
-                self._published.append(None)
-                self._published_date.append(None)
-            else:
-                if published.tzinfo is None:
-                    published_utc = published.replace(tzinfo=UTC)
-                else:
-                    published_utc = published.astimezone(UTC)
-                self._published.append(published_utc)
-                self._published_date.append(published_utc.date())
-            for tok in tf:
-                posting = self._postings.get(tok)
-                if posting is None:
-                    self._postings[tok] = {position}
-                else:
-                    posting.add(position)
+    def _score_entry(self, entry: _IndexedItem, criteria: _SearchCriteria, idfs: list[float]) -> float:
+        if self._avgdl == 0:
+            return 0.0
+        denominator_base = self.k1 * (1 - self.b + self.b * entry.document_length / self._avgdl)
+        total = 0.0
+        for token, idf in zip(criteria.scored_tokens, idfs, strict=True):
+            term_frequency = entry.term_frequencies.get(token, 0)
+            if term_frequency > 0:
+                total += idf * term_frequency * (self.k1 + 1) / (term_frequency + denominator_base)
+        return round(total, 6)
 
-        self._n = len(self._title_tokens)
-        self._avgdl = (total_dl / self._n) if self._n else 0.0
-        self._idf: dict[str, float] = {}
-        if self._n:
-            for tok, posting in self._postings.items():
-                df = len(posting)
-                self._idf[tok] = math.log(1 + (self._n - df + 0.5) / (df + 0.5))
+    def _search_scored(self, criteria: _SearchCriteria) -> list[tuple[int, float]]:
+        if any(token not in self._postings for token in criteria.scored_tokens):
+            return []
+        smallest_token = min(criteria.scored_tokens, key=lambda token: len(self._postings[token]))
+        idfs = [self._idf[token] for token in criteria.scored_tokens]
+        results: list[tuple[int, float]] = []
+        for position in self._postings[smallest_token]:
+            entry = self._entries[position]
+            if not _contains_all_scored(entry, criteria):
+                continue
+            if not _matches_all_phrases(entry, criteria):
+                continue
+            if not _passes_filters(entry, criteria):
+                continue
+            if not _passes_exclusions(entry, criteria):
+                continue
+            results.append((position, self._score_entry(entry, criteria, idfs)))
+        return results
+
+    def _search_unscored(self, criteria: _SearchCriteria) -> list[tuple[int, float]]:
+        return [
+            (position, 0.0)
+            for position, entry in enumerate(self._entries)
+            if _passes_filters(entry, criteria) and _passes_exclusions(entry, criteria)
+        ]
+
+    def _sort_key(self, hit: tuple[int, float]) -> tuple[float, int, float, int]:
+        position, score = hit
+        published = self._entries[position].published
+        if published is None:
+            return (-score, 1, 0.0, position)
+        return (-score, 0, -published.timestamp(), position)
 
     def search(self, query: str | Query, limit: int | None = 20) -> list[tuple[int, float]]:
         """Return up to `limit` results as (position in the original list, rounded score) pairs.
@@ -329,139 +489,10 @@ class SearchIndex:
             raise ValueError("limit must not be negative")
         if limit == 0 or self._n == 0:
             return []
-        q: Query = parse_query(query) if isinstance(query, str) else query
-
-        # Distinct scored tokens, first-seen order: terms, then phrase tokens.
-        scored: list[str] = []
-        seen_scored: set[str] = set()
-        for tok in q.terms:
-            if tok not in seen_scored:
-                seen_scored.add(tok)
-                scored.append(tok)
-        for phrase in q.phrases:
-            for tok in phrase:
-                if tok not in seen_scored:
-                    seen_scored.add(tok)
-                    scored.append(tok)
-
-        sources_set = {s.lower() for s in q.sources} if q.sources else None
-        tags_needed = [t.lower() for t in q.tags] if q.tags else []
-        excluded_terms_set = set(q.excluded_terms)
-        phrases = q.phrases
-        excluded_phrases = q.excluded_phrases
-
-        def _passes_filters(position: int) -> bool:
-            if sources_set is not None and self._source_lower[position] not in sources_set:
-                return False
-            if tags_needed:
-                item_tags = self._tags_lower[position]
-                for tag in tags_needed:
-                    if tag not in item_tags:
-                        return False
-            if q.after is not None or q.before is not None:
-                pub_date = self._published_date[position]
-                if pub_date is None:
-                    return False
-                if q.after is not None and pub_date < q.after:
-                    return False
-                if q.before is not None and pub_date >= q.before:
-                    return False
-            return True
-
-        def _has_phrase(seq: list[str], phrase) -> bool:
-            m = len(phrase)
-            if m == 0:
-                return True
-            if m > len(seq):
-                return False
-            first = phrase[0]
-            for start in range(len(seq) - m + 1):
-                if seq[start] == first and tuple(seq[start : start + m]) == tuple(phrase):
-                    return True
-            return False
-
-        def _has_any_phrase(position: int, phrase_list) -> bool:
-            title = self._title_tokens[position]
-            summary = self._summary_tokens[position]
-            for phrase in phrase_list:
-                if _has_phrase(title, phrase) or _has_phrase(summary, phrase):
-                    return True
-            return False
-
-        def _passes_exclusions(position: int) -> bool:
-            tf = self._tf[position]
-            for tok in excluded_terms_set:
-                if tok in tf:
-                    return False
-            if excluded_phrases and _has_any_phrase(position, excluded_phrases):
-                return False
-            return True
-
-        results: list[tuple[int, float]] = []
-
-        if scored:
-            # Any scored token absent from the whole index rules out every item.
-            for tok in scored:
-                if tok not in self._postings:
-                    return []
-            # Start from the smallest posting list, then verify the rest.
-            smallest = min(scored, key=lambda t: len(self._postings[t]))
-            candidates = self._postings[smallest]
-            idfs = [self._idf[tok] for tok in scored]
-            k1 = self.k1
-            b = self.b
-            avgdl = self._avgdl
-            for position in candidates:
-                tf = self._tf[position]
-                # Must contain all scored tokens (hence all terms).
-                ok = True
-                for tok in scored:
-                    if tok not in tf:
-                        ok = False
-                        break
-                if not ok:
-                    continue
-                if phrases:
-                    title = self._title_tokens[position]
-                    summary = self._summary_tokens[position]
-                    for phrase in phrases:
-                        if not (_has_phrase(title, phrase) or _has_phrase(summary, phrase)):
-                            ok = False
-                            break
-                    if not ok:
-                        continue
-                if not _passes_filters(position):
-                    continue
-                if not _passes_exclusions(position):
-                    continue
-                if avgdl == 0:
-                    score = 0.0
-                else:
-                    dl = self._dl[position]
-                    denom_base = k1 * (1 - b + b * dl / avgdl)
-                    total = 0.0
-                    for tok, idf in zip(scored, idfs):
-                        tf_val = tf.get(tok, 0)
-                        if tf_val > 0:
-                            total += idf * tf_val * (k1 + 1) / (tf_val + denom_base)
-                    score = round(total, 6)
-                results.append((position, score))
-        else:
-            for position in range(self._n):
-                if not _passes_filters(position):
-                    continue
-                if not _passes_exclusions(position):
-                    continue
-                results.append((position, 0.0))
-
-        def _sort_key(hit: tuple[int, float]):
-            position, score = hit
-            published = self._published[position]
-            if published is None:
-                return (-score, 1, 0.0, position)
-            return (-score, 0, -published.timestamp(), position)
-
-        results.sort(key=_sort_key)
+        parsed_query: Query = parse_query(query) if isinstance(query, str) else query
+        criteria = _make_search_criteria(parsed_query)
+        results = self._search_scored(criteria) if criteria.scored_tokens else self._search_unscored(criteria)
+        results.sort(key=self._sort_key)
         if limit is not None:
             results = results[:limit]
         return results
