@@ -11,40 +11,76 @@ def week_start(d: datetime) -> date:
     return u - timedelta(days=u.weekday())
 
 
-def weekly_counts(items: list[Item]) -> dict:
+def _increment_count(counts: dict[date, dict[str, int]], week: date, source: str) -> None:
+    by_source = counts.setdefault(week, {})
+    by_source[source] = by_source.get(source, 0) + 1
+
+
+def weekly_counts(items: list[Item]) -> dict[date, dict[str, int]]:
     """{week_start: {source: number of items}}. Items without a date are ignored."""
-    out = {}
-    for it in items:
-        if it.published is None:
+    counts: dict[date, dict[str, int]] = {}
+    for item in items:
+        if item.published is None:
             continue
-        w = week_start(it.published)
-        out.setdefault(w, {})
-        out[w][it.source] = out[w].get(it.source, 0) + 1
-    return out
+        _increment_count(counts, week_start(item.published), item.source)
+    return counts
+
+
+def _is_in_week(item: Item, week: date) -> bool:
+    return item.published is not None and week_start(item.published) == week
+
+
+def _published_timestamp(item: Item) -> float:
+    return item.published.timestamp() if item.published is not None else float("-inf")
+
+
+def _sort_top_items(mine: list[Item]) -> None:
+    # Stable sorts, least significant tie-breaker first.
+    mine.sort(key=lambda item: item.title)
+    mine.sort(key=_published_timestamp, reverse=True)
+    mine.sort(key=lambda item: item.points, reverse=True)
 
 
 def top_items(items: list[Item], week: date, n: int = 3) -> list[Item]:
     """The `n` items of that week with the most points. Ties: newest first, then title A to Z."""
-    mine = [i for i in items if i.published is not None and week_start(i.published) == week]
-    mine.sort(key=lambda i: i.title)
-    mine.sort(key=lambda i: i.published, reverse=True)
-    mine.sort(key=lambda i: i.points, reverse=True)
+    mine = [item for item in items if _is_in_week(item, week)]
+    _sort_top_items(mine)
     return mine[:n]
 
 
-def trend(counts: dict, week: date) -> dict:
+def _previous_week(week: date) -> date:
+    return week - timedelta(days=7)
+
+
+def _percent_change(before_count: int, this_count: int) -> float | None:
+    if before_count == 0:
+        return None
+    return round((this_count - before_count) / before_count * 100, 1)
+
+
+def trend(counts: dict[date, dict[str, int]], week: date) -> dict[str, float | None]:
     """Percent change per source against the week before: (this - before) / before * 100, one decimal.
 
     The result has every source seen in either week, in alphabetical order. The value is None
     when the source had nothing the week before, and -100.0 when it had items then and none now.
     """
     now = counts.get(week, {})
-    before = counts.get(week - timedelta(days=7), {})
-    out = {}
-    for s in sorted(set(now) | set(before)):
-        b, t = before.get(s, 0), now.get(s, 0)
-        out[s] = None if b == 0 else round((t - b) / b * 100, 1)
+    before = counts.get(_previous_week(week), {})
+    out: dict[str, float | None] = {}
+    for source in sorted(set(now) | set(before)):
+        out[source] = _percent_change(before.get(source, 0), now.get(source, 0))
     return out
+
+
+def _source_line(source: str, count: int, percent_change: float | None) -> str:
+    change = "new" if percent_change is None else f"{percent_change:+.1f}%"
+    return f"{source}: {count} ({change})"
+
+
+def _top_item_lines(top: list[Item]) -> list[str]:
+    if not top:
+        return ["(none)"]
+    return [f"{number}. {item.title} ({item.points} points)" for number, item in enumerate(top, start=1)]
 
 
 def report(items: list[Item], week: date) -> str:
@@ -63,13 +99,8 @@ def report(items: list[Item], week: date) -> str:
     """
     counts = weekly_counts(items)
     lines = [f"Week of {week.isoformat()}"]
-    for s, pct in trend(counts, week).items():
-        n = counts.get(week, {}).get(s, 0)
-        lines.append(f"{s}: {n} ({'new' if pct is None else f'{pct:+.1f}%'})")
+    for source, percent_change in trend(counts, week).items():
+        lines.append(_source_line(source, counts.get(week, {}).get(source, 0), percent_change))
     lines.append("Top items:")
-    top = top_items(items, week)
-    if not top:
-        lines.append("(none)")
-    for k, it in enumerate(top, start=1):
-        lines.append(f"{k}. {it.title} ({it.points} points)")
+    lines.extend(_top_item_lines(top_items(items, week)))
     return "\n".join(lines) + "\n"
