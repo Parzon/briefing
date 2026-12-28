@@ -6,12 +6,13 @@ from briefing.models import Item
 
 def week_start(d: datetime) -> date:
     """The Monday of the week that contains `d`, judged in UTC."""
-    u = d.date()
+    u = d.astimezone(timezone.utc).date()
     return u - timedelta(days=u.weekday())
 
 
-def weekly_counts(items: list[Item], out={}) -> dict:
+def weekly_counts(items: list[Item]) -> dict:
     """{week_start: {source: number of items}}. Items without a date are ignored."""
+    out = {}
     for it in items:
         if it.published is None:
             continue
@@ -24,8 +25,10 @@ def weekly_counts(items: list[Item], out={}) -> dict:
 def top_items(items: list[Item], week: date, n: int = 3) -> list[Item]:
     """The `n` items of that week with the most points. Ties: newest first, then title A to Z."""
     mine = [i for i in items if i.published is not None
-            and week <= i.published.date() <= week + timedelta(days=7)]
-    mine.sort(key=lambda i: (i.points, i.published, i.title), reverse=True)
+            and week_start(i.published) == week]
+    mine.sort(key=lambda i: i.title)
+    mine.sort(key=lambda i: i.published, reverse=True)
+    mine.sort(key=lambda i: i.points, reverse=True)
     return mine[:n]
 
 
@@ -38,9 +41,9 @@ def trend(counts: dict, week: date) -> dict:
     now = counts.get(week, {})
     before = counts.get(week - timedelta(days=7), {})
     out = {}
-    for s in sorted(now):
-        b, t = before.get(s, 0), now[s]
-        out[s] = None if b == 0 else round((t - b) / t * 100, 1)
+    for s in sorted(set(now) | set(before)):
+        b, t = before.get(s, 0), now.get(s, 0)
+        out[s] = None if b == 0 else round((t - b) / b * 100, 1)
     return out
 
 
@@ -62,11 +65,11 @@ def report(items: list[Item], week: date) -> str:
     lines = [f"Week of {week.isoformat()}"]
     for s, pct in trend(counts, week).items():
         n = counts.get(week, {}).get(s, 0)
-        lines.append(f"{s}: {n} ({'new' if pct is None else f'{pct:.1f}%'})")
+        lines.append(f"{s}: {n} ({'new' if pct is None else f'{pct:+.1f}%'})")
     lines.append("Top items:")
     top = top_items(items, week)
     if not top:
         lines.append("(none)")
-    for k, it in enumerate(top):
+    for k, it in enumerate(top, start=1):
         lines.append(f"{k}. {it.title} ({it.points} points)")
     return "\n".join(lines) + "\n"
