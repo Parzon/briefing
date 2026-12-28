@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -11,7 +11,8 @@ SAMPLE = (Path(__file__).parent / "fixtures" / "arxiv_sample.xml").read_text()
 def test_query_url():
     assert query_url(["cs.CL", "cs.LG"], 25) == (
         "http://export.arxiv.org/api/query?search_query=cat:cs.CL+OR+cat:cs.LG"
-        "&sortBy=submittedDate&sortOrder=descending&max_results=25")
+        "&sortBy=submittedDate&sortOrder=descending&max_results=25"
+    )
 
 
 def test_query_url_needs_a_category():
@@ -30,7 +31,7 @@ def test_parse_first_entry_fields():
     assert it.url == "https://arxiv.org/abs/2612.01234"
     assert it.title == "Small Models, Strict Rules: Tool Calling Without a Net"
     assert it.summary == "We study tool calling in small models. Results are mixed."
-    assert it.published == datetime(2026, 12, 18, 17, 59, 59, tzinfo=timezone.utc)
+    assert it.published == datetime(2026, 12, 18, 17, 59, 59, tzinfo=UTC)
 
 
 def test_old_style_id_and_missing_date():

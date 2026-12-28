@@ -1,0 +1,83 @@
+# Architecture
+
+Four zoom levels (the C4 model). Stop reading when you know enough.
+
+## Level 1: Context
+Every morning one person gets a short, ranked list of papers, posts and releases, with a line saying why each matters.
+
+```mermaid
+flowchart LR
+  owner([Owner])
+  briefing[The Briefing]
+  sources[(arXiv, Hacker News, feeds)]
+  model[Local language model]
+  channel[Email, later Telegram]
+  deck[Flight Deck panel]
+
+  sources -->|new items| briefing
+  briefing -->|one item at a time| model
+  briefing -->|digest| channel --> owner
+  owner -->|thumbs up or down| briefing
+  briefing -->|today's items| deck
+```
+
+## Level 2: Containers
+
+```mermaid
+flowchart LR
+  timer["systemd timer, once a day"] --> program["briefing run (Python, standard library)"]
+  config[("config JSON and interests.md")] --> program
+  program <--> database[("SQLite file: items, votes, stories")]
+  program -->|"HTTP, localhost:9931"| model["llama.cpp server"]
+  program --> outbox[("outbox/DATE/: digest as text and HTML")]
+```
+
+| Container | Technology | Runs as | Lost if it dies |
+|---|---|---|---|
+| `briefing run` | Python 3.12, standard library only | Once a day, then exits | Nothing: running again for the same day continues or does nothing |
+| Database | SQLite | A file | History, votes and stories |
+| Outbox | One folder per day | Files | That day's digest, which can be made again |
+
+**Built and tested offline; not yet connected:** sending the email or Telegram message, and the daily timer.
+
+## Level 3: Components
+Arrows point to what a module needs. `models` needs nothing.
+
+```mermaid
+flowchart TB
+  main["__main__"] --> runner
+  runner --> collect --> arxiv & hn & rss
+  runner --> dedupe & reader & rank & store & email_render
+  pipeline --> rank & reader
+  stories --> cluster
+  telegram_render & votes --> store
+```
+
+| Module | One job | Pure? |
+|---|---|---|
+| `models` | The `Item` record | yes |
+| `arxiv`, `hn`, `rss` | Turn one source's answer into items | yes |
+| `ratelimit` | Keep the agreed pause between requests | takes a clock |
+| `collect` | Fetch from each source, store what is new | takes a fetcher |
+| `dedupe` | Join the same thing seen in two places | yes |
+| `cluster`, `stories` | Near-identical titles; stories that run over days | yes; `stories` writes through `store` |
+| `store` | The only module that touches the database, upgrades included | writes SQLite |
+| `reader` | Ask the model about one item and check its answer strictly | yes |
+| `interests`, `rank`, `pipeline` | Score against the owner's interests, order, cap per source | yes |
+| `feedback`, `votes` | Turn thumbs into topic weights; read Telegram's updates | yes |
+| `evaluate` | Is one ranking better than another? | yes |
+| `search`, `weekly` | Search the archive; the weekly report | yes |
+| `changes` | What changed on a watched page | yes |
+| `email_render`, `telegram_render` | Digest as email or Telegram messages, with outside text escaped | yes |
+| `runner` | One day from config to outbox | takes fetchers, model, clock |
+| `__main__` | Command line | no |
+
+## Level 4: Code
+**One item through the model.** Text from the web is untrusted. `reader.build_prompt` puts it in as data, the model has no tools, and `reader.parse_reply` accepts only the exact expected shape. A bad answer means the item is listed without a score, never dropped and never trusted.
+
+**Running twice.** The day's outbox folder is written under a temporary name and renamed when complete. If it exists, the run stops before fetching anything, unless forced.
+
+## Across all levels
+- **State** lives in the database; only `store` writes it.
+- **What comes in** is checked in `arxiv`, `hn`, `rss` (sources), `reader` (model), `votes` (Telegram) and `runner` (config).
+- **Power cut:** items already stored stay; the day's digest is either complete or absent.

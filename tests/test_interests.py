@@ -1,7 +1,6 @@
 import pytest
 
-from briefing.interests import (Entry, InterestsError, Profile, Topic, parse_interests,
-                                score)
+from briefing.interests import Entry, InterestsError, Profile, Topic, parse_interests, score
 from briefing.models import Item
 
 SAMPLE = """\
@@ -29,9 +28,15 @@ def test_parse_sample():
     profile = parse_interests(SAMPLE)
     assert profile == Profile(
         topics=(
-            Topic("Small models", 2.0, (Entry("slm", False, 1.0),
-                                        Entry("small language model", True, 1.0),
-                                        Entry("distillation", False, 1.5))),
+            Topic(
+                "Small models",
+                2.0,
+                (
+                    Entry("slm", False, 1.0),
+                    Entry("small language model", True, 1.0),
+                    Entry("distillation", False, 1.5),
+                ),
+            ),
             Topic("Retrieval", 1.0, (Entry("rag", False, 1.0), Entry("vector database", True, 1.0))),
         ),
         avoid=Topic("Avoid", 1.0, (Entry("crypto", False, 1.0), Entry("sponsored post", True, 3.0))),
@@ -48,7 +53,8 @@ def test_docstring_example():
     profile = parse_interests('# Agents (x2)\n- tool use, "function calling" (x3)\n')
     assert profile == Profile(
         topics=(Topic("Agents", 2.0, (Entry("tool use", False, 3.0), Entry("function calling", True, 3.0))),),
-        avoid=None)
+        avoid=None,
+    )
     result = score(item("Function calling for tool use"), profile)
     assert result.total == pytest.approx(24.0)
     assert result.topics == {"Agents": pytest.approx(24.0)}
@@ -98,7 +104,7 @@ def test_avoid_section_gives_a_penalty_and_total_can_be_negative():
     profile = parse_interests(SAMPLE)
     result = score(item("Sponsored post: crypto for RAG"), profile)
     assert result.topics == {"Small models": 0.0, "Retrieval": pytest.approx(2.0)}
-    assert result.penalty == pytest.approx(8.0)       # 2*3 for the phrase + 2*1 for crypto
+    assert result.penalty == pytest.approx(8.0)  # 2*3 for the phrase + 2*1 for crypto
     assert result.total == pytest.approx(-6.0)
     assert result.avoided == ("crypto", "sponsored post")
 
@@ -109,6 +115,8 @@ def test_breakdown_lists_every_topic_in_profile_order():
     assert list(result.topics) == ["Small models", "Retrieval"]
     assert result.topics["Small models"] == pytest.approx(2 * (2 * 1.0) + 2 * (2 * 1.5))
     assert result.topics["Retrieval"] == pytest.approx(1.0)
-    assert result.matched == {"Small models": ("small language model", "distillation"),
-                              "Retrieval": ("vector database",)}
+    assert result.matched == {
+        "Small models": ("small language model", "distillation"),
+        "Retrieval": ("vector database",),
+    }
     assert result.total == pytest.approx(11.0)

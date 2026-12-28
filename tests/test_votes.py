@@ -32,7 +32,9 @@ def reason(update, allowed=(ME,)):
 
 
 def test_a_button_press_becomes_a_vote():
-    assert parse_update(press(900001, "br:42:up"), {ME}) == Vote(update_id=900001, user_id=ME, item_id=42, action="up")
+    assert parse_update(press(900001, "br:42:up"), {ME}) == Vote(
+        update_id=900001, user_id=ME, item_id=42, action="up"
+    )
     assert parse_update(press(900002, "br:7:paper"), {ME}).action == "paper"
 
 
@@ -84,14 +86,18 @@ def test_process_updates_reports_every_outcome():
     updates = [
         press(100, "br:1:up"),
         press(101, "br:2:paper"),
-        press(100, "br:1:up"),                      # delivered twice
+        press(100, "br:1:up"),  # delivered twice
         {"update_id": 102, "message": {"text": "hi"}},
         press(103, "br:1:up", user=999),
-        press(104, "br:77:down"),                   # no such item
+        press(104, "br:77:down"),  # no such item
     ]
     assert process_updates(s, updates, {ME}) == {
-        "stored": 2, "duplicate": 1, "ignored": 1,
-        "rejected": {"foreign_user": 1, "unknown_item": 1}, "next_offset": 105}
+        "stored": 2,
+        "duplicate": 1,
+        "ignored": 1,
+        "rejected": {"foreign_user": 1, "unknown_item": 1},
+        "next_offset": 105,
+    }
     assert s.vote_totals() == {1: {"up": 1, "down": 0, "paper": 0}, 2: {"up": 0, "down": 0, "paper": 1}}
 
 

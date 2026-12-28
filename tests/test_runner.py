@@ -8,8 +8,10 @@ from briefing.__main__ import main
 from briefing.runner import ConfigError, load_config, run, validate_config
 
 DAY = datetime.date(2026, 12, 28)
-ARXIV_URL = ("http://export.arxiv.org/api/query?search_query=cat:cs.CL"
-             "&sortBy=submittedDate&sortOrder=descending&max_results=25")
+ARXIV_URL = (
+    "http://export.arxiv.org/api/query?search_query=cat:cs.CL"
+    "&sortBy=submittedDate&sortOrder=descending&max_results=25"
+)
 HN_URL = "https://hn.algolia.com/api/v1/search_by_date?tags=story&query=small+models"
 FEED = "https://lab.example/feed.xml"
 
@@ -20,20 +22,34 @@ ARXIV_XML = """<?xml version="1.0" encoding="UTF-8"?>
   <entry><id>http://arxiv.org/abs/2612.22222v1</id><published>2026-12-26T03:00:00Z</published>
     <title>Older Paper</title><summary>Two days ago.</summary></entry>
 </feed>"""
-HN_JSON = {"hits": [
-    {"objectID": "1", "title": "Show HN: small model tutor", "url": "https://tutor.example/",
-     "points": 120, "created_at_i": 1798444800},                    # 2026-12-28 08:00 UTC
-    {"objectID": "2", "title": "Tiny Tutors on HN", "url": "https://arxiv.org/abs/2612.11111",
-     "points": 50, "created_at_i": 1798423200},                     # 02:00, the same paper as the arXiv entry
-]}
+HN_JSON = {
+    "hits": [
+        {
+            "objectID": "1",
+            "title": "Show HN: small model tutor",
+            "url": "https://tutor.example/",
+            "points": 120,
+            "created_at_i": 1798444800,
+        },  # 2026-12-28 08:00 UTC
+        {
+            "objectID": "2",
+            "title": "Tiny Tutors on HN",
+            "url": "https://arxiv.org/abs/2612.11111",
+            "points": 50,
+            "created_at_i": 1798423200,
+        },  # 02:00, the same paper as the arXiv entry
+    ]
+}
 RSS = """<rss version="2.0"><channel>
 <item><title>Lab note</title><link>https://lab.example/note</link><pubDate>Mon, 28 Dec 2026 10:00:00 +0000</pubDate></item>
 </channel></rss>"""
 
 CONFIG = {
-    "sources": [{"name": "papers", "type": "arxiv", "categories": ["cs.CL"], "max_results": 25},
-                {"name": "hn", "type": "hn", "query": "small models"},
-                {"name": "blogs", "type": "rss", "feeds": [FEED]}],
+    "sources": [
+        {"name": "papers", "type": "arxiv", "categories": ["cs.CL"], "max_results": 25},
+        {"name": "hn", "type": "hn", "query": "small models"},
+        {"name": "blogs", "type": "rss", "feeds": [FEED]},
+    ],
     "topics": ["small models", "tutoring"],
     "weights": {"small models": 2, "tutoring": 1},
 }
@@ -73,9 +89,17 @@ class World:
 
     def go(self, tmp_path, config=None, force=False):
         cfg = load_config(write_config(tmp_path, config or CONFIG))
-        return run(cfg, DAY, db_path=tmp_path / "b.sqlite", outbox=tmp_path / "outbox",
-                   fetchers={"text": self.text, "json": self.json}, model=self.model, force=force,
-                   sleep=self.slept.append, clock=lambda: 0.0)
+        return run(
+            cfg,
+            DAY,
+            db_path=tmp_path / "b.sqlite",
+            outbox=tmp_path / "outbox",
+            fetchers={"text": self.text, "json": self.json},
+            model=self.model,
+            force=force,
+            sleep=self.slept.append,
+            clock=lambda: 0.0,
+        )
 
 
 def write_config(tmp_path, data):
@@ -85,7 +109,11 @@ def write_config(tmp_path, data):
 
 
 def test_load_config_fills_in_defaults(tmp_path):
-    cfg = load_config(write_config(tmp_path, {**CONFIG, "sources": [{"name": "a", "type": "arxiv", "categories": ["cs.LG"]}]}))
+    cfg = load_config(
+        write_config(
+            tmp_path, {**CONFIG, "sources": [{"name": "a", "type": "arxiv", "categories": ["cs.LG"]}]}
+        )
+    )
     assert cfg["limits"] == {"items": 10, "per_source": 3, "days": 1}
     assert cfg["sources"][0]["max_results"] == 50
     assert cfg["topics"] == CONFIG["topics"] and cfg["weights"] == CONFIG["weights"]
@@ -129,15 +157,20 @@ def test_a_full_run_writes_the_day_folder(tmp_path):
     assert result == {"status": "written", "exit_code": 0, "folder": str(folder), "problems": []}
     assert sorted(p.name for p in folder.iterdir()) == ["digest.html", "digest.txt", "meta.json"]
     meta = json.loads((folder / "meta.json").read_text())
-    assert meta == {"date": "2026-12-28", "subject": "Briefing 2026-12-28: 2 items",
-                    "items": ["https://arxiv.org/abs/2612.11111", "https://tutor.example/"],
-                    "sources": {"papers": 2, "hn": 2, "blogs": {FEED: 1}}, "problems": [],
-                    "scored": 2, "unscored": 1}
+    assert meta == {
+        "date": "2026-12-28",
+        "subject": "Briefing 2026-12-28: 2 items",
+        "items": ["https://arxiv.org/abs/2612.11111", "https://tutor.example/"],
+        "sources": {"papers": 2, "hn": 2, "blogs": {FEED: 1}},
+        "problems": [],
+        "scored": 2,
+        "unscored": 1,
+    }
     text = (folder / "digest.txt").read_text()
-    assert text.startswith("Briefing 2026-12-28\n\n1. Tiny Tutors (arxiv, score 9.1)\n")   # 9.0 + HN points 50
+    assert text.startswith("Briefing 2026-12-28\n\n1. Tiny Tutors (arxiv, score 9.1)\n")  # 9.0 + HN points 50
     assert "Lab note" not in text and "Older Paper" not in text
     assert '<a href="https://tutor.example/">' in (folder / "digest.html").read_text()
-    assert len(w.prompts) == 3                       # the duplicate HN post is not sent to the model
+    assert len(w.prompts) == 3  # the duplicate HN post is not sent to the model
 
 
 def test_a_second_run_for_the_same_day_does_nothing(tmp_path):
@@ -164,7 +197,11 @@ def test_when_every_source_is_down_nothing_is_written(tmp_path):
     w = World(pages={ARXIV_URL: OSError("down"), FEED: OSError("down")}, payloads={HN_URL: KeyError("x")})
     result = w.go(tmp_path)
     assert result["status"] == "failed" and result["exit_code"] == 1 and result["folder"] is None
-    assert result["problems"] == ["papers: error: OSError", "hn: error: KeyError", f"blogs: {FEED}: error: OSError"]
+    assert result["problems"] == [
+        "papers: error: OSError",
+        "hn: error: KeyError",
+        f"blogs: {FEED}: error: OSError",
+    ]
     assert not (tmp_path / "outbox" / "2026-12-28").exists()
 
 
@@ -195,9 +232,24 @@ def test_a_folder_left_by_a_crashed_run_is_cleaned_up(tmp_path):
 def test_command_line_run(tmp_path, capsys):
     path = write_config(tmp_path, CONFIG)
     w = World()
-    args = ["run", "--config", str(path), "--db", str(tmp_path / "b.sqlite"), "--outbox", str(tmp_path / "out"),
-            "--date", "2026-12-28"]
-    code = main(args, fetchers={"text": w.text, "json": w.json}, model=w.model, sleep=w.slept.append, clock=lambda: 0.0)
+    args = [
+        "run",
+        "--config",
+        str(path),
+        "--db",
+        str(tmp_path / "b.sqlite"),
+        "--outbox",
+        str(tmp_path / "out"),
+        "--date",
+        "2026-12-28",
+    ]
+    code = main(
+        args,
+        fetchers={"text": w.text, "json": w.json},
+        model=w.model,
+        sleep=w.slept.append,
+        clock=lambda: 0.0,
+    )
     assert code == 0
     assert capsys.readouterr().out == f"written {tmp_path / 'out' / '2026-12-28'}\n"
     code = main(args, fetchers={"text": w.text, "json": w.json}, model=w.model)
@@ -205,9 +257,24 @@ def test_command_line_run(tmp_path, capsys):
 
 
 def test_command_line_config_error(tmp_path, capsys):
-    path = write_config(tmp_path, {"sources": [{"name": "x", "type": "hn"}], "topics": ["a"], "weights": {"a": 1}})
-    code = main(["run", "--config", str(path), "--db", str(tmp_path / "b.sqlite"), "--outbox", str(tmp_path / "out"),
-                 "--date", "2026-12-28"], fetchers={}, model=lambda p: "")
+    path = write_config(
+        tmp_path, {"sources": [{"name": "x", "type": "hn"}], "topics": ["a"], "weights": {"a": 1}}
+    )
+    code = main(
+        [
+            "run",
+            "--config",
+            str(path),
+            "--db",
+            str(tmp_path / "b.sqlite"),
+            "--outbox",
+            str(tmp_path / "out"),
+            "--date",
+            "2026-12-28",
+        ],
+        fetchers={},
+        model=lambda p: "",
+    )
     out = capsys.readouterr()
     assert code == 2 and out.out == ""
     assert out.err == "config error: sources[0].query: missing\n"

@@ -92,7 +92,11 @@ def test_order_is_new_page_order_then_removed():
     old = ["gone one", "same", "gone two"]
     new = ["fresh one", "same", "fresh two"]
     assert [(c.kind, c.old_index, c.new_index) for c in compare(old, new)] == [
-        ("added", None, 0), ("added", None, 2), ("removed", 0, None), ("removed", 2, None)]
+        ("added", None, 0),
+        ("added", None, 2),
+        ("removed", 0, None),
+        ("removed", 2, None),
+    ]
 
 
 def test_compare_pages_end_to_end():

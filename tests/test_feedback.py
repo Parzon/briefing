@@ -1,10 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from briefing.feedback import Vote, decay, latest_votes, topic_evidence, update_weights
 
-NOW = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
 DAY = timedelta(days=1)
 
 
@@ -20,7 +20,7 @@ def test_decay_whole_days():
 
 
 def test_decay_counts_hours():
-    assert decay(timedelta(hours=36), timedelta(days=3)) == pytest.approx(0.5 ** 0.5)
+    assert decay(timedelta(hours=36), timedelta(days=3)) == pytest.approx(0.5**0.5)
 
 
 def test_decay_needs_a_positive_half_life():
@@ -69,7 +69,7 @@ def test_up_votes_raise_a_topic_and_scaling_lowers_the_rest():
 
 def test_topic_below_min_evidence_keeps_its_weight():
     weights = {"rag": 1.0, "agents": 1.0}
-    votes = [vote("1", True, 14, "rag")]          # strength 0.5 < 1.0
+    votes = [vote("1", True, 14, "rag")]  # strength 0.5 < 1.0
     assert update_weights(weights, votes, NOW) == {"rag": 1.0, "agents": 1.0}
 
 
@@ -93,8 +93,13 @@ def test_unknown_topics_ignored_order_kept_input_unchanged():
 
 def test_bad_arguments_raise():
     weights = {"a": 1.0}
-    for kwargs in (dict(rate=0), dict(rate=1.5), dict(lo=2.0, hi=1.0), dict(half_life=timedelta(0)),
-                   dict(min_evidence=-1)):
+    for kwargs in (
+        dict(rate=0),
+        dict(rate=1.5),
+        dict(lo=2.0, hi=1.0),
+        dict(half_life=timedelta(0)),
+        dict(min_evidence=-1),
+    ):
         with pytest.raises(ValueError):
             update_weights(weights, [], NOW, **kwargs)
     with pytest.raises(ValueError):

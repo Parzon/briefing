@@ -1,18 +1,20 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 from briefing.models import Item
 from briefing.weekly import report, top_items, trend, week_start, weekly_counts
 
 IST = timezone(timedelta(hours=5, minutes=30))
-MON = date(2026, 12, 21)        # a Monday
+MON = date(2026, 12, 21)  # a Monday
 
 
 def utc(*a):
-    return datetime(*a, tzinfo=timezone.utc)
+    return datetime(*a, tzinfo=UTC)
 
 
 def item(source, title, when, points=0):
-    return Item(source=source, url=f"https://{source}.example/{title}", title=title, published=when, points=points)
+    return Item(
+        source=source, url=f"https://{source}.example/{title}", title=title, published=when, points=points
+    )
 
 
 def test_week_start_is_judged_in_utc():
@@ -24,10 +26,13 @@ def test_week_start_is_judged_in_utc():
 
 def sample():
     return [
-        item("arxiv", "a1", utc(2026, 12, 14, 9), 5), item("arxiv", "a2", utc(2026, 12, 15, 9), 1),
+        item("arxiv", "a1", utc(2026, 12, 14, 9), 5),
+        item("arxiv", "a2", utc(2026, 12, 15, 9), 1),
         item("rss", "r1", utc(2026, 12, 16, 9), 2),
-        item("arxiv", "a3", utc(2026, 12, 21, 9), 7), item("arxiv", "a4", utc(2026, 12, 22, 9), 7),
-        item("arxiv", "a5", utc(2026, 12, 23, 9), 3), item("hn", "h1", utc(2026, 12, 24, 9), 90),
+        item("arxiv", "a3", utc(2026, 12, 21, 9), 7),
+        item("arxiv", "a4", utc(2026, 12, 22, 9), 7),
+        item("arxiv", "a5", utc(2026, 12, 23, 9), 3),
+        item("hn", "h1", utc(2026, 12, 24, 9), 90),
         item("hn", "undated", None, 999),
     ]
 
@@ -54,7 +59,10 @@ def test_top_items_ties_on_points_and_time_go_by_title():
 
 
 def test_top_items_leaves_out_the_next_monday():
-    items = [item("rss", "this-week", utc(2026, 12, 27, 23), 1), item("rss", "next-week", utc(2026, 12, 28, 0), 50)]
+    items = [
+        item("rss", "this-week", utc(2026, 12, 27, 23), 1),
+        item("rss", "next-week", utc(2026, 12, 28, 0), 50),
+    ]
     assert [i.title for i in top_items(items, MON)] == ["this-week"]
 
 
@@ -71,4 +79,5 @@ def test_report_text():
         "Top items:\n"
         "1. h1 (90 points)\n"
         "2. a4 (7 points)\n"
-        "3. a3 (7 points)\n")
+        "3. a3 (7 points)\n"
+    )

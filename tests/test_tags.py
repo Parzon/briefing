@@ -23,7 +23,9 @@ def test_arxiv_categories_become_tags():
 
 def test_store_keeps_tags():
     s = Store()
-    i = s.add(Item(source="arxiv", url="https://arxiv.org/abs/2612.05555", title="t", tags=("cs.CL", "cs.LG")))
+    i = s.add(
+        Item(source="arxiv", url="https://arxiv.org/abs/2612.05555", title="t", tags=("cs.CL", "cs.LG"))
+    )
     j = s.add(Item(source="rss", url="https://x.example/", title="u"))
     assert s.get(i).tags == ("cs.CL", "cs.LG")
     assert s.get(j).tags == ()
@@ -37,7 +39,9 @@ def test_database_written_before_tags_existed_still_opens(tmp_path):
     assert s.count() == 2
     old = sorted(s.all(), key=lambda x: x.title)
     assert [(x.title, x.points, x.tags) for x in old] == [("Old paper", 4, ()), ("Old post", 11, ())]
-    new = s.add(Item(source="arxiv", url="https://arxiv.org/abs/2612.07777", title="New paper", tags=("cs.AI",)))
+    new = s.add(
+        Item(source="arxiv", url="https://arxiv.org/abs/2612.07777", title="New paper", tags=("cs.AI",))
+    )
     assert s.get(new).tags == ("cs.AI",)
     s.close()
     again = Store(str(db))
@@ -45,12 +49,19 @@ def test_database_written_before_tags_existed_still_opens(tmp_path):
 
 
 def entry(tags):
-    return {"item": Item(source="arxiv", url="https://arxiv.org/abs/2612.05555", title="Tagged paper", tags=tags),
-            "summary": "Sum.", "reason": "Why.", "score": 8.5}
+    return {
+        "item": Item(source="arxiv", url="https://arxiv.org/abs/2612.05555", title="Tagged paper", tags=tags),
+        "summary": "Sum.",
+        "reason": "Why.",
+        "score": 8.5,
+    }
 
 
 def test_text_shows_tags_after_the_score():
-    assert render_text([entry(("cs.CL", "cs.LG"))], DAY).splitlines()[2] == "1. Tagged paper (arxiv, score 8.5) [cs.CL, cs.LG]"
+    assert (
+        render_text([entry(("cs.CL", "cs.LG"))], DAY).splitlines()[2]
+        == "1. Tagged paper (arxiv, score 8.5) [cs.CL, cs.LG]"
+    )
     assert render_text([entry(())], DAY).splitlines()[2] == "1. Tagged paper (arxiv, score 8.5)"
 
 

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -70,18 +70,23 @@ ATOM = """<?xml version="1.0" encoding="utf-8"?>
 
 
 def utc(*a):
-    return datetime(*a, tzinfo=timezone.utc)
+    return datetime(*a, tzinfo=UTC)
 
 
 def test_clean_text():
-    assert clean_text("<p>Hello   <i>world</i>.</p><p>Second &amp; more.</p>") == "Hello world . Second & more."
+    assert (
+        clean_text("<p>Hello   <i>world</i>.</p><p>Second &amp; more.</p>") == "Hello world . Second & more."
+    )
     assert clean_text(None) == ""
 
 
 def test_rss_items_kept_and_skipped():
     items = parse(RSS, "https://lab.example/feed.xml")
-    assert [i.url for i in items] == ["https://lab.example/posts/1", "https://lab.example/posts/2",
-                                      "https://lab.example/posts/4"]
+    assert [i.url for i in items] == [
+        "https://lab.example/posts/1",
+        "https://lab.example/posts/2",
+        "https://lab.example/posts/4",
+    ]
     assert all(i.source == "rss" for i in items)
 
 
@@ -91,13 +96,22 @@ def test_rss_fields():
     assert a.summary == "Hello world . Second paragraph & more."
     assert a.published == utc(2026, 12, 28, 1, 0)
     assert a.external_id == "post-1"
-    assert b.published == utc(2026, 12, 28, 1, 0) and b.external_id == "https://lab.example/posts/2" and b.summary == ""
+    assert (
+        b.published == utc(2026, 12, 28, 1, 0)
+        and b.external_id == "https://lab.example/posts/2"
+        and b.summary == ""
+    )
     assert c.published is None and c.external_id == ""
 
 
 def test_atom_entries():
     a, b = parse(ATOM, "https://rel.example/feed/")
-    assert (a.url, a.title, a.summary, a.external_id) == ("https://rel.example/r1", "v2.0 is out", "Bug fixes.", "tag:example,2026:r1")
+    assert (a.url, a.title, a.summary, a.external_id) == (
+        "https://rel.example/r1",
+        "v2.0 is out",
+        "Bug fixes.",
+        "tag:example,2026:r1",
+    )
     assert a.published == utc(2026, 12, 28, 6, 0)
     assert (b.url, b.summary) == ("https://rel.example/feed/r2", "Faster & smaller.")
     assert b.published == utc(2026, 12, 28, 12, 0)

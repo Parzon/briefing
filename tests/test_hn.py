@@ -1,25 +1,42 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
 from briefing.hn import fetch_with_retry, parse_hits
 
-PAYLOAD = {"hits": [
-    {"objectID": "4101", "title": "Show HN: A tiny tutor model", "url": "https://example.com/tutor", "points": 312,
-     "created_at_i": 1766426400},
-    {"objectID": "4102", "title": "Ask HN: Best book on networking?", "url": None, "points": None,
-     "created_at_i": 1766430000},
-    {"objectID": "4103", "title": "", "url": "https://example.com/untitled", "points": 5},
-    {"objectID": 4104, "title": "No date", "url": "", "points": 9},
-]}
+PAYLOAD = {
+    "hits": [
+        {
+            "objectID": "4101",
+            "title": "Show HN: A tiny tutor model",
+            "url": "https://example.com/tutor",
+            "points": 312,
+            "created_at_i": 1766426400,
+        },
+        {
+            "objectID": "4102",
+            "title": "Ask HN: Best book on networking?",
+            "url": None,
+            "points": None,
+            "created_at_i": 1766430000,
+        },
+        {"objectID": "4103", "title": "", "url": "https://example.com/untitled", "points": 5},
+        {"objectID": 4104, "title": "No date", "url": "", "points": 9},
+    ]
+}
 
 
 def test_parse_hits_fields():
     items = parse_hits(PAYLOAD)
     assert [i.external_id for i in items] == ["4101", "4102", "4104"]
     a = items[0]
-    assert (a.source, a.title, a.url, a.points) == ("hn", "Show HN: A tiny tutor model", "https://example.com/tutor", 312)
-    assert a.published == datetime.fromtimestamp(1766426400, tz=timezone.utc)
+    assert (a.source, a.title, a.url, a.points) == (
+        "hn",
+        "Show HN: A tiny tutor model",
+        "https://example.com/tutor",
+        312,
+    )
+    assert a.published == datetime.fromtimestamp(1766426400, tz=UTC)
 
 
 def test_missing_url_points_and_date():
