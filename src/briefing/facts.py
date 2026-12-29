@@ -31,10 +31,10 @@ _ALWAYS_KNOWN = frozenset({"i", "ai"})
 
 # Ordinary words that open a sentence, so their capital letter does not make them a name.
 _OPENING_WORDS = """a about according across after all also although an and another any as at because before both but by
-can compared current developers each engineers even every existing experiments finally first for from given having here
+can compared current developers each earlier early engineers even every existing experiments finally first for from given having he her here his
 how however if imagine in instead it its just learn like many meanwhile more most much new no nobody not now of often on
-once one only or other our over overall people perhaps programmers readers researchers results rather several since so
-some someone still such surprisingly teams tests that the their then there these they this those though through to today
+once one only or other our over overall people perhaps programmers readers researchers results rather several she since so
+some someone sometimes still such surprisingly teams tests that the their then there these they this those though through to today
 together too under unlike until users using usually we what when where whether which while who why with without yet you
 your authors"""
 _OPENERS = frozenset(_OPENING_WORDS.split())
@@ -151,10 +151,18 @@ def _unknown_names(wording: str, source: str) -> list[str]:
                 or f"{plain}s" in known
             ):
                 continue
-            if opens_sentence and word == word.capitalize() and plain in _OPENERS:
+            if opens_sentence and word == word.capitalize() and _is_ordinary(plain, known):
                 continue
             unknown.append(word)
     return unknown
+
+
+def _is_ordinary(opening_word: str, known: set[str]) -> bool:
+    """Whether a word that opens a sentence is no name: a common opener, another form of a word of the source
+    ("Restructuring" for "restructure"), or a long word in -ing or -ly. Shorter ones can be names: Boeing, Emily."""
+    if opening_word in _OPENERS or (len(opening_word) >= 7 and opening_word.endswith(("ing", "ly"))):
+        return True
+    return len(opening_word) >= 6 and any(word.startswith(opening_word[:6]) for word in known)
 
 
 def _without_suffixed_numbers(token: str) -> str:

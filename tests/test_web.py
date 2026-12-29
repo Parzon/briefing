@@ -1,13 +1,15 @@
 """Answers of real, badly behaved servers. The servers run in the test, on this machine only."""
 
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.error import HTTPError, URLError
 
 import pytest
 from world import FEED, PAPERS, World, meta
 
 from briefing.runner import EXIT_PARTIAL
-from briefing.web import BodyTooLargeError, BodyTooSlowError, http_fetchers
+from briefing.web import RETRY_SECONDS, BodyTooLargeError, BodyTooSlowError, http_fetchers, http_model
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -80,3 +82,65 @@ def test_an_oversize_source_costs_only_itself(server, tmp_path):
     assert result["problems"] == [f"big: {big}: error: BodyTooLargeError"]
     assert world.fetched == [PAPERS, FEED]
     assert len(meta(tmp_path)["items"]) == 3
+
+
+class ModelHandler(BaseHTTPRequestHandler):
+    """Answers with the codes in `server.codes`, one after the other, then with 200."""
+
+    def do_POST(self):  # noqa: N802 - the name is fixed by the library
+        self.rfile.read(int(self.headers["Content-Length"]))
+        code = self.server.codes.pop(0) if self.server.codes else 200
+        body = b'{"choices": [{"message": {"content": "hello"}}]}'
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def model_server():
+    http = HTTPServer(("127.0.0.1", 0), ModelHandler)
+    http.codes = []
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    yield http
+    http.shutdown()
+    http.server_close()
+
+
+def test_a_model_that_is_away_for_a_while_is_waited_for(model_server):
+    model_server.codes = [503, 503]
+    slept = []
+    model = http_model(f"http://127.0.0.1:{model_server.server_port}/", timeout=5, sleep=slept.append)
+    assert model("x") == "hello"
+    assert slept == [RETRY_SECONDS] * 2
+
+
+def test_the_patience_is_for_all_questions_together(model_server):
+    model_server.codes = [503] * 50
+    slept = []
+    url = f"http://127.0.0.1:{model_server.server_port}/"
+    model = http_model(url, timeout=5, patience_seconds=3 * RETRY_SECONDS, sleep=slept.append)
+    for _ in range(4):
+        with pytest.raises(HTTPError):
+            model("x")
+    assert len(slept) == 3
+
+
+def test_a_model_that_is_not_there_ends_the_wait(model_server):
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    model = http_model(
+        f"http://127.0.0.1:{port}/", patience_seconds=RETRY_SECONDS, sleep=lambda seconds: None
+    )
+    with pytest.raises(URLError):
+        model("x")
+
+
+def test_an_error_of_the_model_itself_is_not_repeated(model_server):
+    model_server.codes = [500]
+    with pytest.raises(HTTPError):
+        http_model(f"http://127.0.0.1:{model_server.server_port}/", timeout=5, sleep=pytest.fail)("x")

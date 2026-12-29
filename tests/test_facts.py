@@ -24,6 +24,8 @@ SOURCE = (
         "However, Müller's team in Zürich found that one thing helps.",
         "The Qwens did well: AI agents, I think, need memory.",
         "Costs fall by forty percent.",
+        "He says so. Testing it took long. Surprisingly, it works.",
+        "Storing more records does not help.",  # another form of a word of the source
         "",
     ],
 )
@@ -51,6 +53,8 @@ def test_true_to_the_source(wording):
         ("It was made in the US.", ["US"]),
         ("It works. Anthropic says so.", ["Anthropic"]),
         ("It says: Microsoft pays.", ["Microsoft"]),
+        ("Boeing and Emily tried it. Reddit liked it.", ["Boeing", "Emily", "Reddit"]),
+        ("The team at Storing AG failed.", ["Storing", "AG"]),  # only the first word of a sentence is excused
         ("“Claude” did it.", ["Claude"]),
     ],
 )

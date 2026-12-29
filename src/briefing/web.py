@@ -2,6 +2,7 @@
 
 import json
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from typing import Any
@@ -9,6 +10,8 @@ from typing import Any
 MAX_BODY_BYTES = 10_000_000  # the largest of the five real answers had 0.15 MB on 2026-12-29
 MAX_FETCH_SECONDS = 120.0  # for one answer as a whole; `timeout` only limits the wait for the next piece
 CHUNK_BYTES = 65_536
+PATIENCE_SECONDS = 1800.0  # how long one run waits for a model that is away
+RETRY_SECONDS = 20.0
 
 
 class BodyTooLargeError(ValueError):
@@ -56,7 +59,11 @@ def http_fetchers(
 
 
 def http_model(
-    url: str = "http://127.0.0.1:9931/v1/chat/completions", timeout: float = 600.0
+    url: str = "http://127.0.0.1:9931/v1/chat/completions",
+    timeout: float = 600.0,
+    *,
+    patience_seconds: float = PATIENCE_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> Callable[[str], str]:
     """The real reader model for the command line: a function model(prompt) -> str that POSTs
     {"messages": [{"role": "user", "content": prompt}], "temperature": 0.2, "reasoning_effort": "low"} as JSON
@@ -64,7 +71,12 @@ def http_model(
     Low effort because scoring one item needs little thought: measured on 2026-12-29, the scores were the same as
     at the model's default effort, in 8 seconds instead of 35. The long timeout is for a busy server, which keeps
     requests waiting in line; asking again would only make the line longer.
+
+    A server that is away (no connection, or 503 while it loads or the graphics card is lent out) is asked again
+    every RETRY_SECONDS. All questions together wait for at most `patience_seconds`; after that a server that is
+    away is an error at once, so a run without a model still ends.
     Creating it does no network access."""
+    patience = [patience_seconds]
 
     def model(prompt: str) -> str:
         payload = json.dumps(
@@ -80,8 +92,21 @@ def http_model(
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            data = json.loads(response.read().decode("utf-8"))
-        return data["choices"][0]["message"]["content"]
+        while True:
+            try:
+                with urllib.request.urlopen(request, timeout=timeout) as response:
+                    data = json.loads(response.read().decode("utf-8"))
+                return data["choices"][0]["message"]["content"]
+            except urllib.error.URLError as error:
+                if not _is_away(error) or patience[0] <= 0:
+                    raise
+            patience[0] -= RETRY_SECONDS
+            sleep(RETRY_SECONDS)
 
     return model
+
+
+def _is_away(error: urllib.error.URLError) -> bool:
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code == 503
+    return isinstance(error.reason, ConnectionRefusedError)
