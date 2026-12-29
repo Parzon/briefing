@@ -185,6 +185,14 @@ def test_an_unclear_that_one_is_asked_back_and_votes_nothing(outbox, store):
     assert store.vote_totals() == {}
 
 
+def test_a_vote_by_name_needs_every_word(outbox, store):
+    write(outbox, TODAY - timedelta(days=1), entry("Keep the light"))
+    assert ask(outbox, store, "keep the quantization one").reply == "Kept: Gamma quantization."
+    for words in ("keep that one", "I am not interested", "keep the bedroom light on"):
+        assert ask(outbox, store, words).reply == "Which one? Tell me its number."
+    assert list(store.vote_totals()) == [3]
+
+
 def test_voice_votes_live_beside_those_of_telegram(outbox, store):
     from briefing.votes import Vote
 

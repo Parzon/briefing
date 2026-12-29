@@ -216,7 +216,8 @@ def _find(digests: Digests, wish: Wish, context: str, today: date) -> Entry | An
         return _by_place(digests, wish, context, today)
     if wish.subject:
         found = _by_subject(digests, wish.subject)
-        if found is not None:
+        # A vote changes something, so every word has to fit: "keep the bedroom light on" is not about an entry.
+        if found is not None and (wish.kind not in VOTES or _names_all(found, wish.subject)):
             return found
         if wish.kind not in VOTES and not wish.refers_back:
             return Answer(
@@ -258,6 +259,10 @@ def _by_subject(digests: Digests, subject: Sequence[str]) -> Entry | None:
 
     best = max(digests.all(), key=matches, default=None)
     return best if best is not None and matches(best) > 0 else None
+
+
+def _names_all(entry: Entry, subject: Sequence[str]) -> bool:
+    return all(_has(_words(entry.title), word) for word in subject)
 
 
 def _words(text: str) -> set[str]:
