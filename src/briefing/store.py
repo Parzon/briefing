@@ -148,6 +148,11 @@ class Store:
             return None
         return self._to_item(row)
 
+    def find(self, source: str, url: str) -> Item | None:
+        """Return the item that this source has at this url, or None."""
+        existing = self._existing_item(Item(source=source, url=url, title=""))
+        return self.get(existing[0]) if existing is not None else None
+
     def all(self) -> list[Item]:
         """All items, newest `published` first; items with no date come last; ties by row id ascending."""
         rows = self._conn.execute(

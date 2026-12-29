@@ -14,33 +14,11 @@ HISTORY_DAYS = 45  # how far back a caller has to look; more than any limit belo
 QUIET_LIMITS = {"arxiv": 2, "hn": 3, "rss": 14}  # days in a row without anything new, by source type
 DOWN_LIMIT = 3  # runs in a row in which nothing could be fetched
 
-ARXIV_HOLIDAYS = frozenset(
-    date.fromisoformat(day)
-    for day in [
-        "2026-01-01",
-        "2026-01-19",
-        "2026-06-19",
-        "2026-07-03",
-        "2026-09-07",
-        "2026-10-12",
-        "2026-11-11",
-        "2026-11-26",
-        "2026-12-25",
-        "2027-01-01",
-        "2027-01-18",
-        "2027-02-15",
-        "2027-05-31",
-        "2027-06-18",
-        "2027-07-05",
-        "2027-09-06",
-        "2027-10-11",
-        "2027-11-11",
-        "2027-11-25",
-        "2027-12-24",
-        "2027-12-31",
-    ]
-)
-"""After 2027 the list must be continued. A holiday that is missing here is one quiet day, and one raises no alarm."""
+# After 2027 the list must be continued. A holiday that is missing here is one quiet day, and one raises no alarm.
+_HOLIDAYS = """2026-01-01 2026-01-19 2026-06-19 2026-07-03 2026-09-07 2026-10-12 2026-11-11 2026-11-26 2026-12-25
+2027-01-01 2027-01-18 2027-02-15 2027-05-31 2027-06-18 2027-07-05 2027-09-06 2027-10-11 2027-11-11 2027-11-25 2027-12-24
+2027-12-31"""
+ARXIV_HOLIDAYS = frozenset(map(date.fromisoformat, _HOLIDAYS.split()))
 
 FRIDAY, SUNDAY = 4, 6
 

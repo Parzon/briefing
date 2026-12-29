@@ -13,6 +13,7 @@ from typing import Any
 
 from briefing import compare, reader, scorecard
 from briefing import runner as _runner
+from briefing.edition import make_edition
 from briefing.email_render import render_html, render_text
 from briefing.lock import BusyError, only_one
 from briefing.models import Item
@@ -137,7 +138,24 @@ def _locked_run(args: argparse.Namespace, config: dict[str, Any], dependencies: 
         clock=dependencies.clock,
     )
     _print_run_status(args, result)
-    return result["exit_code"]
+    if "speech" not in config or result["folder"] is None:
+        return result["exit_code"]
+    return _speak(args, config, dependencies.model, result)
+
+
+def _speak(
+    args: argparse.Namespace, config: dict[str, Any], model: Callable[[str], str], result: dict[str, Any]
+) -> int:
+    store = Store(args.db)
+    try:
+        edition = make_edition(Path(result["folder"]), args.date, store, model, config["speech"]["command"])
+    finally:
+        store.close()
+    for line in edition.done:
+        print(line)
+    for problem in edition.problems:
+        print(problem, file=sys.stderr)
+    return _runner.EXIT_PARTIAL if edition.problems else result["exit_code"]
 
 
 def _load_json_file(path: str) -> Any:

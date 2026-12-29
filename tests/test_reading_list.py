@@ -8,7 +8,7 @@ import pytest
 from world import DAY, World, meta
 
 from briefing.reading_list import MAX_TEXT, ReadingEntry, ReadingList, parse, read
-from briefing.runner import EXIT_OK, EXIT_PARTIAL, run
+from briefing.runner import EXIT_OK, EXIT_PARTIAL, run, validate_config
 
 
 def line(number, text="A page", url="https://a.example/x"):
@@ -184,3 +184,19 @@ def test_a_model_that_is_down_is_named_in_the_digest(tmp_path):
         "No items today.\n\nNotes\n- The model did not answer about 3 of 3 entries. The next run asks again.\n"
     )
     assert "Notes" in digest(tmp_path, "html")
+
+
+@pytest.mark.parametrize(
+    ("more", "problem"),
+    [
+        ({"reading_list": 5}, 'reading_list: must be a path that starts with "/" or "~/"'),
+        ({"reading_list": "list.jsonl"}, 'reading_list: must be a path that starts with "/" or "~/"'),
+        ({"speech": []}, "speech: must be an object"),
+        ({"speech": {}}, "speech.command: must be a non-empty list of strings"),
+        ({"speech": {"command": "cpu-voice speak"}}, "speech.command: must be a non-empty list of strings"),
+        ({"speech": {"command": ["x"], "voice": "a"}}, "speech.voice: unknown key"),
+    ],
+)
+def test_the_new_settings_are_checked(more, problem):
+    assert validate_config(World().config | more) == [problem]
+    assert validate_config(World().config | {"reading_list": "~/x", "speech": {"command": ["x"]}}) == []
