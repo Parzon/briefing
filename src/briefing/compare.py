@@ -47,15 +47,11 @@ def keyword_scores(items: Sequence[Item], interests_text: str) -> Scores:
 
 
 def model_scores(
-    items: Sequence[Item],
-    topic_scores: Mapping[str, dict[str, int]],
-    weights: dict[str, float],
-    *,
-    points: bool,
+    items: Sequence[Item], topic_scores: Mapping[str, dict[str, int]], weights: dict[str, float], order: str
 ) -> Scores:
     """The score by which the digest orders entries, by url. Entries whose answer was refused are absent."""
     return {
-        item.url: rank.combined_score(topic_scores[item.url], weights, item.points if points else 0)
+        item.url: rank.ORDERS[order](topic_scores[item.url], weights, item.points)
         for item in items
         if item.url in topic_scores
     }
@@ -132,12 +128,12 @@ def compare(
     ask: Ask,
 ) -> str:
     """The whole comparison as text. `ask` gives the topic scores of an entry, or None when there are none."""
-    labelled = [item for item in items if item.url in labels]
+    # the same link can come from two sources; it has one label, so it is one entry
+    labelled = list({item.url: item for item in reversed(items) if item.url in labels}.values())[::-1]
     pool = {item.url: labels[item.url] for item in labelled}
     topic_scores = {item.url: scores for item in labelled if (scores := ask(item)) is not None}
     orders = {
-        "model, as in the digest": model_scores(labelled, topic_scores, weights, points=True),
-        "model, without points": model_scores(labelled, topic_scores, weights, points=False),
+        **{f"model, {name}": model_scores(labelled, topic_scores, weights, name) for name in rank.ORDERS},
         "keywords": keyword_scores(labelled, interests_text),
     }
     results = [judge(name, scores, pool, labelled, per_source) for name, scores in orders.items()]

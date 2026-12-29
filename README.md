@@ -57,7 +57,7 @@ A run that was cut off is started again with the same command and goes on where 
 
 [docs/architecture.md](docs/architecture.md) shows it at four zoom levels.
 
-Most of the code was written by a language model running on one graphics card (Muse Glimmer 1.5 30B). A larger model wrote the contracts and tests; the small one implemented them, one task at a time, in a sandbox, and only work that passed hidden tests was kept. Each such commit says so in its `Task:` line.
+The first version was mostly written by a language model running on one graphics card (Muse Glimmer 1.5 30B). A larger model wrote the contracts and tests; the small one implemented them, one task at a time, in a sandbox, and only work that passed hidden tests was kept. Each such commit says so in its `Task:` line. Later parts, such as the reading list, the spoken edition and `pick`, were written by the larger model (Claude).
 
 ## Does the model pick better than keywords?
 

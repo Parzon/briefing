@@ -4,7 +4,7 @@ import json
 from datetime import timedelta
 
 import pytest
-from world import DAY, PAPERS, World, meta, paper, papers
+from world import DAY, PAPERS, World, answer, meta, paper, papers
 
 from briefing.config import ConfigError, load_config, validate_config
 from briefing.interests import parse_interests
@@ -50,6 +50,19 @@ def test_a_run_with_a_limit(world, tmp_path):
     assert len(set(world.asked)) == 4
 
 
+def test_the_order_can_favour_the_best_topic(tmp_path):
+    world = World()
+    world.replies = {"Alpha": answer(0, 10), "Beta": answer(4, 3), "Gamma": answer(0, 0)}  # weights 2 and 1
+    world.run(tmp_path)
+    assert [item["title"] for item in meta(tmp_path)["items"]][:2] == ["Beta", "Alpha"]
+    world.config["scoring"] = {"questions": 5, "order": "best topic"}
+    world.run(tmp_path, force=True)
+    assert [(item["title"], item["score"]) for item in meta(tmp_path)["items"]][:2] == [
+        ("Alpha", 5.0),
+        ("Beta", 4.0),
+    ]
+
+
 def test_a_broken_keyword_file_is_named_before_anything_starts(world, tmp_path):
     (tmp_path / "config.json").write_text(json.dumps(world.config))
     assert load_config(tmp_path / "config.json")["scoring"]["questions"] == 2
@@ -71,6 +84,7 @@ def test_a_broken_keyword_file_is_named_before_anything_starts(world, tmp_path):
             {"questions": 5, "interests": "x.md"},
             'scoring.interests: must be a path that starts with "/" or "~/"',
         ),
+        ({"questions": 5, "order": "x"}, "scoring.order: must be one of mean, best topic"),
         ({"questions": 5, "more": 1}, "scoring.more: unknown key"),
     ],
 )

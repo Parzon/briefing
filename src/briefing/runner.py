@@ -156,7 +156,7 @@ def _preselect(config: dict[str, Any], store: Store, items: list[Item], model: M
 
 
 def _ranked_entries(
-    candidates: list[_ScoredCandidate], weights: dict[str, Any], limits: dict[str, int]
+    candidates: list[_ScoredCandidate], weights: dict[str, Any], limits: dict[str, int], order: str
 ) -> list[dict[str, Any]]:
     by_id = {id(candidate.item): candidate for candidate in candidates}
     ranked = rank.rank(
@@ -164,6 +164,7 @@ def _ranked_entries(
         weights,
         limit=limits["items"],
         per_source=limits["per_source"],
+        order=order,
     )
     entries: list[dict[str, Any]] = []
     for ranked_entry in ranked:
@@ -336,7 +337,8 @@ def run(
        exception (the run goes on). An accepted reply is kept in the database (briefing.replies), so
        the same item with the same topics is never sent to the model again, not even with `force`.
     6. Rank the scored items with briefing.rank.rank([{"item": item, "scores": scores}, ...],
-       weights, limit=limits["items"], per_source=limits["per_source"]). The digest entries are
+       weights, limit=limits["items"], per_source=limits["per_source"]), in the order that "scoring"
+       names, "mean" without it. The digest entries are
        {"item", "summary", "reason", "score"} from the checked reply and the ranked score.
        Unscored items are NOT in the digest (unlike briefing.pipeline.build_digest).
     7. Write the day folder:
@@ -384,7 +386,9 @@ def run(
         reader_model = Model(model, model_name or _unnamed)
         asked = _preselect(config, store, items, reader_model)
         scoring = _score_items(store, asked, config["topics"], reader_model)
-        entries = _ranked_entries(scoring.candidates, config["weights"], limits)
+        entries = _ranked_entries(
+            scoring.candidates, config["weights"], limits, config.get("scoring", {}).get("order", "mean")
+        )
         digest = Digest(
             day=day,
             entries=entries,

@@ -96,7 +96,8 @@
   },
   "scoring": {
     "questions": 150,
-    "interests": "~/apps/briefing/config/interests.md"
+    "interests": "~/apps/briefing/config/interests.md",
+    "order": "best topic"
   },
   "reading_list": "~/home-inbox/reading-list.jsonl",
   "speech": {

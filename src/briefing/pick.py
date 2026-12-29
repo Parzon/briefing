@@ -15,6 +15,7 @@ from typing import Any
 from briefing.facts import unknown_facts
 from briefing.models import Item, PaperFacts, PaperPages
 from briefing.reader import parse_object
+from briefing.text import shorten
 
 POINTS = {"votes": 10, "stars": 10, "code": 15, "licence": 20, "runs here": 25, "moves": 20}
 MANY_VOTES, MANY_STARS = 200, 2000  # from here on more of them adds nothing
@@ -243,6 +244,9 @@ def as_text(picks: Sequence[Pick]) -> str:
         ]
         if pick.candidate.reading and pick.candidate.reading.film:
             lines.append(f"   To see: {pick.candidate.reading.film}")
+        if pick.candidate.reading and pick.candidate.reading.evidence:
+            # the words are proved to stand there, not to mean what the model took them for
+            lines.append(f'   README: "{shorten(pick.candidate.reading.evidence, 160)}"')
         if problems := missing(pick):
             lines.append(f"   Look at first: {'; '.join(problems)}.")
         lines.extend([f"   {parts}", f"   {pick.candidate.item.url}"])

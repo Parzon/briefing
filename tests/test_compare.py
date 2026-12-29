@@ -50,6 +50,19 @@ def test_entries_without_a_score_are_never_picked():
     assert "Without a score from the model: 1 entries." in text
 
 
+def test_a_link_from_two_sources_is_one_entry():
+    asked = []
+
+    def ask(each):
+        asked.append(each.url)
+        return {"t": 5}
+
+    twice = [*ITEMS, item(3, "Small model", source="hn")]
+    text = compare(twice, LABELS, interests_text="# T\n- x", weights={"t": 1}, per_source=3, ask=ask)
+    assert len(asked) == 20
+    assert "Without a score from the model: 0 entries." in text
+
+
 def test_labels_are_checked(tmp_path):
     path = tmp_path / "labels.json"
     path.write_text('[{"url": "https://e.example/1", "grade": 3}]')

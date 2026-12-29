@@ -27,6 +27,7 @@ from briefing.interests import InterestsError, parse_interests
 SOURCE_TYPES = ("arxiv", "hn", "rss", "hf", "openalex")
 LIMITS = {"items": (10, 1, 100), "per_source": (3, 1, 100), "days": (1, 1, 30)}  # default, lowest, highest
 MOST_QUESTIONS = 5000
+ORDER_NAMES = ("mean", "best topic")  # what they mean stands in briefing/rank.py
 TOP_LEVEL_KEYS = ("sources", "topics", "weights", "limits", "reading_list", "speech", "scoring")
 ARXIV_MAX_RESULTS = (50, 1, 2000)  # default, lowest, highest
 
@@ -243,8 +244,12 @@ def _validate_scoring(data: dict[str, Any]) -> list[str]:
         not _is_non_empty_string(interests) or not interests.startswith(("/", "~/"))
     ):
         problems.append('scoring.interests: must be a path that starts with "/" or "~/"')
+    if scoring.get("order", "mean") not in ORDER_NAMES:
+        problems.append(f"scoring.order: must be one of {', '.join(ORDER_NAMES)}")
     problems.extend(
-        f"scoring.{key}: unknown key" for key in sorted(scoring) if key not in ("questions", "interests")
+        f"scoring.{key}: unknown key"
+        for key in sorted(scoring)
+        if key not in ("questions", "interests", "order")
     )
     return problems
 
@@ -318,8 +323,9 @@ def validate_config(data: object) -> list[str]:
        order: "speech.<key>: unknown key".
     7. "scoring" (optional). Not a dict: "scoring: must be an object". Otherwise "questions" is required:
        "scoring.questions: must be an integer from 1 to 5000"; "interests" is optional:
-       'scoring.interests: must be a path that starts with "/" or "~/"'; then every other key, in
-       alphabetical order: "scoring.<key>: unknown key".
+       'scoring.interests: must be a path that starts with "/" or "~/"'; "order" is optional:
+       "scoring.order: must be one of mean, best topic"; then every other key, in alphabetical order:
+       "scoring.<key>: unknown key".
     8. Every top-level key other than those in TOP_LEVEL_KEYS, in alphabetical order: "<key>: unknown key".
     """
     if not isinstance(data, dict):
