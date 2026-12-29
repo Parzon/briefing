@@ -96,3 +96,9 @@ def test_prompt_contents():
     for key in ("scores", "summary", "reason"):
         assert key in outside
     assert "https://example.com/x" not in p
+
+
+def test_the_prompt_states_the_limits_the_reply_is_checked_against():
+    prompt = build_prompt(Item(source="hn", url="https://x.example/", title="t"), ["agents"])
+    assert "at most 250 characters" in prompt and "at most 120 characters" in prompt
+    assert "No links or email addresses" in prompt
