@@ -46,6 +46,7 @@ Arrows point to what a module needs. `models` needs nothing.
 ```mermaid
 flowchart TB
   main["__main__"] --> runner
+  main --> config & web
   runner --> collect --> arxiv & hn & rss
   runner --> dedupe & shown & reader & rank & store & email_render
   pipeline --> rank & reader
@@ -70,6 +71,8 @@ flowchart TB
 | `search`, `weekly` | Search the archive; the weekly report | yes |
 | `changes` | What changed on a watched page | yes |
 | `email_render`, `telegram_render` | Digest as email or Telegram messages, with outside text escaped | yes |
+| `config` | Read the config file and name every problem in it | reads a file |
+| `web` | The only module that opens a connection: sources and the model | no |
 | `runner` | One day from config to outbox | takes fetchers, model, clock |
 | `__main__` | Command line | no |
 
