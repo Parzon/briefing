@@ -1,0 +1,90 @@
+# Numbers as a recogniser writes them. NUMBER | words. Written before the rules. The digest of the test has ten entries.
+1 | tell me more about number one
+1 | tell me more about number won
+1 | number ones please
+1 | what is number 1
+1 | the first one
+1 | the firsts one
+1 | tell me about the fist one
+1 | number wun
+1 | the number one story
+2 | tell me more about number two
+2 | tell me more about number to
+2 | number too please
+2 | tell me more about number twos
+2 | number 2's
+2 | the seconds one
+2 | more on number to in detail
+2 | go to 2
+3 | tell me more about number three
+3 | tell me more about number tree
+3 | number free
+3 | number threes
+3 | the third story
+3 | the thirds one
+3 | the bird one
+3 | more about the tree one
+4 | tell me more about number four
+4 | tell me more about number for
+4 | number fore
+4 | number fours please
+4 | number for please
+4 | the forth one
+4 | the for one
+4 | no 4
+4 | tell me more about four
+5 | tell me more about number five
+5 | tell me more about number fives
+5 | Tell me more about number five's.
+5 | number fife
+5 | number 5s
+5 | the fifths one
+5 | the five one
+5 | tell me more about five
+5 | what about fives
+5 | number hive
+6 | tell me more about number six
+6 | tell me more about number sick
+6 | number sicks
+6 | number sixes
+6 | number seeks
+6 | the sixth one
+6 | the sick one
+6 | the six story
+7 | tell me more about number seven
+7 | number sevens
+7 | number heaven
+7 | number savan
+7 | the seventh paper
+7 | the seven one
+8 | tell me more about number eight
+8 | tell me more about number ate
+8 | number eights
+8 | number hate
+8 | the eighth one
+8 | the ate one
+8 | the eight one
+9 | tell me more about number nine
+9 | number nines
+9 | number nein
+9 | number mine
+9 | the ninth one
+9 | the nine one
+9 | item nine
+10 | tell me more about number ten
+10 | number tens
+10 | number then
+10 | number tan
+10 | the tenth one
+10 | the tent one
+10 | story number ten please
+5 | keep number fives
+2 | keep number to
+6 | I am not interested in number sick
+# what must not become a number
+today | how many are there for today
+today | give me the news for one minute
+today | what is the number for today
+today | read them one by one
+today | I have ten minutes, give me the news
+today | the two minute news

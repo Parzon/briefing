@@ -1,0 +1,47 @@
+# WANT | words. "other" is plainly no news question; the rest sounds like one but is ours. Written before the rules.
+other | switch on the light
+other | turn off the bedroom lamp
+other | set the AC to 24 degrees
+other | is the front door locked
+other | how is the weather
+other | will it rain tomorrow
+other | what's the temperature outside
+other | play some music
+other | next song please
+other | set a timer for ten minutes
+other | wake me at seven
+other | remind me to call my mother
+other | what is on my calendar
+other | when is my next meeting
+other | do I have any mail
+other | read my last email
+other | what time is it
+other | what is 12 times 17
+other | how much is 40 euros in rupees
+other | how hot is the graphics card
+other | is the server okay
+other | how full is the disk
+other | restart the model
+other | note down an idea
+other | keep the bedroom light on
+other | call Ravi
+other | send a message to my sister
+other | tell me a joke
+other | how do I get to the airport
+other | order some food
+other | translate good morning into Marathi
+other | make it warmer in here
+today | what's hot today
+today | what's the weather in the world of AI, give me the news
+today | play the news
+today | turn on the news
+today | read me the briefing before my meeting
+today | wake me up with the news
+today | open the briefing
+today | start the briefing
+today | what time did the news come, read it
+today | any mail from the news
+today | send me the headlines
+today | next
+4 | what is Atlas
+4 | play Atlas
