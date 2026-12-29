@@ -31,7 +31,7 @@ A config file looks like this. The scoring model is any OpenAI-style server on `
  "topics": ["small and local language models", "coding agents and how to check their work"],
  "weights": {"small and local language models": 3, "coding agents and how to check their work": 3},
  "limits": {"items": 10, "per_source": 4, "days": 7},
- "reading_list": "~/apps/home-inbox/reading-list.jsonl",
+ "reading_list": "~/home-inbox/reading-list.jsonl",
  "speech": {"command": ["~/.local/bin/cpu-voice", "speak"]}}
 ```
 

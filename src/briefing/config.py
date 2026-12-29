@@ -8,7 +8,7 @@ A config file is a JSON object like this one:
      "topics": ["small models", "tutoring"],
      "weights": {"small models": 2, "tutoring": 1},
      "limits": {"items": 10, "per_source": 3, "days": 1},
-     "reading_list": "~/apps/home-inbox/reading-list.jsonl",
+     "reading_list": "~/home-inbox/reading-list.jsonl",
      "speech": {"command": ["cpu-voice", "speak"]}}
 
 Without "reading_list" there is no such section, and without "speech" there is no spoken edition.
