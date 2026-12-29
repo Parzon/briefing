@@ -13,6 +13,7 @@ from typing import Any
 
 from briefing import runner as _runner
 from briefing.email_render import render_html, render_text
+from briefing.lock import BusyError, only_one
 from briefing.models import Item
 from briefing.pipeline import build_digest
 from briefing.store import Store
@@ -66,7 +67,7 @@ def _resolve_run_dependencies(
         fetchers=fetchers if fetchers is not None else _runner.http_fetchers(),
         model=model if model is not None else _runner.http_model(),
         sleep=sleep if sleep is not None else _time_module.sleep,
-        clock=clock if clock is not None else _time_module.monotonic,
+        clock=clock if clock is not None else _time_module.time,
     )
 
 
@@ -100,6 +101,15 @@ def _run_command(
         _print_config_error(exc)
         return _runner.EXIT_CONFIG
     dependencies = _resolve_run_dependencies(fetchers, model, sleep, clock)
+    try:
+        with only_one(Path(f"{args.db}.lock")):
+            return _locked_run(args, config, dependencies)
+    except BusyError:
+        print("busy: another run is going", file=sys.stderr)
+        return _runner.EXIT_BUSY
+
+
+def _locked_run(args: argparse.Namespace, config: dict[str, Any], dependencies: _RunDependencies) -> int:
     result = _runner.run(
         config,
         args.date,

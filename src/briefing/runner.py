@@ -7,7 +7,7 @@ Command line: add a "run" command to briefing/__main__.py and keep "digest" work
 All four options except --force are required. The signature becomes
 main(argv=None, *, fetchers=None, model=None, sleep=None, clock=None): tests pass these keyword
 arguments to run "run" in-process without network. When one is None, "run" uses
-http_fetchers(), http_model(), time.sleep or time.monotonic in its place. "run" does this:
+http_fetchers(), http_model(), time.sleep or time.time in its place. "run" does this:
 
   - load_config(--config). On ConfigError: print one line "config error: <problem>" to standard
     error for each problem, print nothing to standard output, and return EXIT_CONFIG without
@@ -24,13 +24,15 @@ argparse, exit code 2.
 Exit codes: EXIT_OK (0) written with no problems; EXIT_ALL_FAILED (1) every source was down,
 nothing written; EXIT_CONFIG (2) bad command line or bad config, nothing done; EXIT_PARTIAL (3)
 written, but some source or feed failed; EXIT_ALREADY_WRITTEN (4) the day was already written
-and --force was not given, nothing done.
+and --force was not given, nothing done; EXIT_BUSY (5) another run is going, nothing done ("busy: another run is
+going" on standard error).
 
 The config file is described in briefing/config.py.
 """
 
 import json
 import shutil
+import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -39,11 +41,13 @@ from datetime import time as _time
 from pathlib import Path
 from typing import Any
 
-from briefing import collect, dedupe, email_render, rank, reader
-from briefing.config import ARXIV_MAX_RESULTS, ConfigError, limits_with_defaults, load_config, validate_config
+from briefing import dedupe, email_render, rank, reader
+from briefing.config import ConfigError, limits_with_defaults, load_config, validate_config
 from briefing.models import Item
-from briefing.ratelimit import RateLimiter
+from briefing.ratelimit import SharedRateLimiter
+from briefing.replies import ask_once
 from briefing.shown import shown_urls
+from briefing.sources import CollectionResult, collect_all
 from briefing.store import Store
 from briefing.web import http_fetchers, http_model
 
@@ -61,119 +65,9 @@ EXIT_ALL_FAILED = 1
 EXIT_CONFIG = 2
 EXIT_PARTIAL = 3
 EXIT_ALREADY_WRITTEN = 4
+EXIT_BUSY = 5
 
 ARXIV_INTERVAL = 3.0  # seconds between two arXiv requests
-
-
-@dataclass
-class _SourceResult:
-    outcome: int | str | dict[str, int | str]
-    problems: list[str]
-    down: bool
-
-
-@dataclass
-class _CollectionResult:
-    outcomes: dict[str, int | str | dict[str, int | str]]
-    problems: list[str]
-    down_count: int
-
-
-def _failed_source_result(name: str, exc: Exception) -> _SourceResult:
-    return _SourceResult(f"error: {type(exc).__name__}", [f"{name}: error: {type(exc).__name__}"], True)
-
-
-def _collect_arxiv_source(
-    source: dict[str, Any],
-    fetchers: dict[str, Callable[[str], Any]],
-    limiter: RateLimiter,
-    store: Store,
-) -> _SourceResult:
-    try:
-        outcome = collect.collect_arxiv(
-            source["categories"],
-            fetchers["text"],
-            limiter,
-            store,
-            max_results=source.get("max_results", ARXIV_MAX_RESULTS[0]),
-        )
-    except Exception as exc:  # noqa: BLE001 - a failing arxiv source must not stop the other sources
-        return _failed_source_result(source["name"], exc)
-    return _SourceResult(outcome, [], False)
-
-
-def _collect_hn_source(
-    source: dict[str, Any],
-    fetchers: dict[str, Callable[[str], Any]],
-    store: Store,
-    sleep: Callable[[float], None],
-) -> _SourceResult:
-    try:
-        outcome = collect.collect_hn(
-            source["query"],
-            fetchers["json"],
-            store,
-            attempts=3,
-            delay=1.0,
-            sleep=sleep,
-        )
-    except Exception as exc:  # noqa: BLE001 - a failing hn source must not stop the other sources
-        return _failed_source_result(source["name"], exc)
-    return _SourceResult(outcome, [], False)
-
-
-def _collect_rss_source(
-    source: dict[str, Any],
-    fetchers: dict[str, Callable[[str], Any]],
-    store: Store,
-) -> _SourceResult:
-    outcome = collect.collect_feeds(source["feeds"], fetchers["text"], store)
-    problems = []
-    failed_feeds = 0
-    for feed_url in source["feeds"]:
-        value = outcome.get(feed_url)
-        if isinstance(value, str):
-            failed_feeds += 1
-            problems.append(f"{source['name']}: {feed_url}: {value}")
-    down = bool(source["feeds"]) and failed_feeds == len(source["feeds"])
-    return _SourceResult(outcome, problems, down)
-
-
-def _collect_one_source(
-    source: dict[str, Any],
-    fetchers: dict[str, Callable[[str], Any]],
-    limiter: RateLimiter,
-    store: Store,
-    sleep: Callable[[float], None],
-) -> _SourceResult | None:
-    if source["type"] == "arxiv":
-        return _collect_arxiv_source(source, fetchers, limiter, store)
-    if source["type"] == "hn":
-        return _collect_hn_source(source, fetchers, store, sleep)
-    if source["type"] == "rss":
-        return _collect_rss_source(source, fetchers, store)
-    return None
-
-
-def _collect_all_sources(
-    config: dict[str, Any],
-    fetchers: dict[str, Callable[[str], Any]],
-    limiter: RateLimiter,
-    store: Store,
-    sleep: Callable[[float], None],
-) -> _CollectionResult:
-    outcomes: dict[str, int | str | dict[str, int | str]] = {}
-    problems: list[str] = []
-    down_count = 0
-    for source in config["sources"]:
-        result = _collect_one_source(source, fetchers, limiter, store, sleep)
-        if result is None:
-            continue
-        outcomes[source["name"]] = result.outcome
-        problems.extend(result.problems)
-        if result.down:
-            down_count += 1
-    return _CollectionResult(outcomes, problems, down_count)
 
 
 def _window_bounds(day: date, days: int) -> tuple[datetime, datetime]:
@@ -196,12 +90,23 @@ class _ScoredCandidate:
     reason: str
 
 
-def _score_item(item: Item, topics: list[str], model: Callable[[str], str]) -> _ScoredCandidate | None:
+def _score_item(
+    store: Store, item: Item, topics: list[str], model: Callable[[str], str]
+) -> _ScoredCandidate | None:
+    if item.id is None:
+        raise ValueError(f"item is not stored: {item.url!r}")
     try:
-        reply = model(reader.build_prompt(item, topics))
+        parsed = ask_once(
+            store,
+            item.id,
+            reader.build_prompt(item, topics),
+            model,
+            lambda reply: reader.parse_reply(reply, topics),
+        )
+    except sqlite3.Error:
+        raise  # the database failing is not the model failing
     except Exception:  # noqa: BLE001 - a model failure must not stop scoring the other items
         return None
-    parsed = reader.parse_reply(reply, topics)
     if parsed is None:
         return None
     return _ScoredCandidate(
@@ -210,12 +115,12 @@ def _score_item(item: Item, topics: list[str], model: Callable[[str], str]) -> _
 
 
 def _score_items(
-    items: list[Item], topics: list[str], model: Callable[[str], str]
+    store: Store, items: list[Item], topics: list[str], model: Callable[[str], str]
 ) -> tuple[list[_ScoredCandidate], int]:
     candidates: list[_ScoredCandidate] = []
     unscored = 0
     for item in items:
-        candidate = _score_item(item, topics, model)
+        candidate = _score_item(store, item, topics, model)
         if candidate is None:
             unscored += 1
         else:
@@ -263,7 +168,7 @@ def _meta_item(entry: dict[str, Any]) -> dict[str, Any]:
 def _build_meta(
     day: date,
     entries: list[dict[str, Any]],
-    collection: _CollectionResult,
+    collection: CollectionResult,
     scored_count: int,
     unscored: int,
 ) -> dict[str, Any]:
@@ -340,7 +245,7 @@ def run(
     model: Callable[[str], str],
     force: bool = False,
     sleep: Callable[[float], None] = time.sleep,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = time.time,
 ) -> dict[str, Any]:
     """Run the briefing for `day` (a datetime.date) and write it to the outbox.
 
@@ -355,10 +260,11 @@ def run(
 
     1. If the day is written and `force` is false: do nothing at all (no fetch, no model call,
        the database is not opened, nothing is written or removed) and return status "skipped".
-    2. Open Store(db_path) and collect from every source, in config order, with briefing.collect:
+    2. Open Store(db_path) and collect from every source, in config order, with briefing.sources, which
+       skips a source that already answered in full on this day, unless `force` is true:
          arxiv: collect_arxiv(categories, fetchers["text"], limiter, store, max_results=...),
-                where ONE RateLimiter(ARXIV_INTERVAL, clock=clock, sleep=sleep) is shared by all
-                arxiv sources of the run;
+                where the limiter is shared by all arxiv sources and, through the database, by all
+                processes (ratelimit.SharedRateLimiter);
          hn:    collect_hn(query, fetchers["json"], store, attempts=3, delay=1.0, sleep=sleep);
          rss:   collect_feeds(feeds, fetchers["text"], store).
        A failing source never stops the others. The OUTCOME of a source is, for arxiv and hn,
@@ -375,7 +281,8 @@ def run(
     5. For each remaining item, in that order, call model(briefing.reader.build_prompt(item, topics))
        and check the reply with briefing.reader.parse_reply(reply, topics). The item is SCORED
        when the reply is accepted, and unscored when it is rejected or the model raised any
-       exception (the run goes on).
+       exception (the run goes on). An accepted reply is kept in the database (briefing.replies), so
+       the same item with the same topics is never sent to the model again, not even with `force`.
     6. Rank the scored items with briefing.rank.rank([{"item": item, "scores": scores}, ...],
        weights, limit=limits["items"], per_source=limits["per_source"]). The digest entries are
        {"item", "summary", "reason", "score"} from the checked reply and the ranked score.
@@ -405,13 +312,15 @@ def run(
 
     store = Store(str(db_path))
     try:
-        limiter = RateLimiter(ARXIV_INTERVAL, clock=clock, sleep=sleep)
-        collection = _collect_all_sources(config, fetchers, limiter, store, sleep)
+        limiter = SharedRateLimiter(store, "arxiv", ARXIV_INTERVAL, clock=clock, sleep=sleep)
+        collection = collect_all(
+            config, day, fetchers=fetchers, limiter=limiter, store=store, sleep=sleep, again=force
+        )
         if config["sources"] and collection.down_count == len(config["sources"]):
             return _failed_result(collection.problems)
         limits = limits_with_defaults(config)
         items = _day_items(store, day, limits, shown_urls(Path(outbox), day))
-        scored_candidates, unscored = _score_items(items, config["topics"], model)
+        scored_candidates, unscored = _score_items(store, items, config["topics"], model)
         entries = _ranked_entries(scored_candidates, config["weights"], limits)
         meta = _build_meta(day, entries, collection, len(scored_candidates), unscored)
     finally:

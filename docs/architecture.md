@@ -46,11 +46,13 @@ Arrows point to what a module needs. `models` needs nothing.
 ```mermaid
 flowchart TB
   main["__main__"] --> runner
-  main --> config & web
-  runner --> collect --> arxiv & hn & rss
-  runner --> dedupe & shown & reader & rank & store & email_render
+  main --> config & web & lock
+  runner --> sources --> collect --> arxiv & hn & rss
+  runner --> dedupe & shown & reader & replies & rank & store & email_render
+  sources --> ratelimit & store
   pipeline --> rank & reader
   stories --> cluster
+  store --> schema
   telegram_render & votes --> store
 ```
 
@@ -58,11 +60,14 @@ flowchart TB
 |---|---|---|
 | `models` | The `Item` record | yes |
 | `arxiv`, `hn`, `rss` | Turn one source's answer into items | yes |
-| `ratelimit` | Keep the agreed pause between requests | takes a clock |
-| `collect` | Fetch from each source, store what is new | takes a fetcher |
+| `ratelimit` | Keep the agreed pause between requests, also between two processes | takes a clock and the store |
+| `collect` | Fetch from one source, store what is new | takes a fetcher |
+| `sources` | Ask every source, each once a day, and keep what became of it | takes fetchers |
+| `replies` | Ask the model each question once | takes the model and the store |
 | `dedupe` | Join the same thing seen in two places | yes |
 | `cluster`, `stories` | Near-identical titles; stories that run over days | yes; `stories` writes through `store` |
-| `store` | The only module that touches the database, upgrades included | writes SQLite |
+| `store` | The only module that reads and writes the database | writes SQLite |
+| `schema` | The shape of the database, upgraded in numbered steps | writes SQLite, called by `store` only |
 | `reader` | Ask the model about one item and check its answer strictly | yes |
 | `interests`, `rank`, `pipeline` | Score against the owner's interests, order, cap per source | yes |
 | `feedback`, `votes` | Turn thumbs into topic weights; read Telegram's updates | yes |
@@ -72,6 +77,7 @@ flowchart TB
 | `changes` | What changed on a watched page | yes |
 | `email_render`, `telegram_render` | Digest as email or Telegram messages, with outside text escaped | yes |
 | `config` | Read the config file and name every problem in it | reads a file |
+| `lock` | One run at a time | a file lock |
 | `web` | The only module that opens a connection: sources and the model | no |
 | `runner` | One day from config to outbox | takes fetchers, model, clock |
 | `__main__` | Command line | no |

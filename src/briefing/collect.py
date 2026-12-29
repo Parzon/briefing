@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 
 from briefing import arxiv, hn, rss
 from briefing.models import Item
-from briefing.ratelimit import RateLimiter
+from briefing.ratelimit import Limiter
 from briefing.store import Store
 
 HN_SEARCH = "https://hn.algolia.com/api/v1/search_by_date"
@@ -23,7 +23,7 @@ def _add_new(store: Store, items: list[Item]) -> int:
 def collect_arxiv(
     categories: list[str],
     fetch_text: Callable[[str], str],
-    limiter: RateLimiter,
+    limiter: Limiter,
     store: Store,
     max_results: int = 50,
 ) -> int:

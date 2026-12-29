@@ -1,10 +1,12 @@
-"""SQLite archive of items."""
+"""SQLite archive of items, and what the program remembers from one run to the next."""
 
 import json
 import sqlite3
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 
+from briefing import schema
 from briefing.models import Item
 from briefing.votes import ACTIONS, Vote
 
@@ -33,6 +35,21 @@ def _decode_tags(value: str | None) -> tuple[str, ...]:
     return tuple(json.loads(value))
 
 
+SLOT_HORIZON = 20  # how many waiting requests are believable
+
+
+@dataclass(frozen=True)
+class Collection:
+    """What one source brought on one day."""
+
+    day: date
+    source: str
+    outcome: int | str | dict[str, int | str]  # as in meta.json: a count, an error, or either per feed
+    new_items: int
+    is_down: bool  # nothing could be fetched
+    is_complete: bool  # nothing failed, so there is no reason to ask again on the same day
+
+
 class Store:
     """Archive of items in SQLite.
 
@@ -44,73 +61,13 @@ class Store:
     _COLUMNS = "id, source, url, title, summary, published, external_id, points, tags"
 
     def __init__(self, path: str = ":memory:"):
-        self._conn: sqlite3.Connection = sqlite3.connect(path)
-        self._create_items_table()
-        self._ensure_tags_column()
-        self._create_votes_table()
-        self._create_story_tables()
-        self._seed_next_story_id()
-        self._conn.commit()
-
-    def _create_items_table(self) -> None:
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS items (
-                id INTEGER PRIMARY KEY,
-                source TEXT NOT NULL,
-                url TEXT NOT NULL,
-                title TEXT NOT NULL,
-                summary TEXT NOT NULL DEFAULT '',
-                published TEXT,
-                external_id TEXT NOT NULL DEFAULT '',
-                points INTEGER NOT NULL DEFAULT 0,
-                tags TEXT NOT NULL DEFAULT '[]',
-                UNIQUE (source, url)
-            )
-            """
-        )
-
-    def _ensure_tags_column(self) -> None:
-        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(items)")}
-        if "tags" not in columns:
-            self._conn.execute("ALTER TABLE items ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'")
-
-    def _create_votes_table(self) -> None:
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS votes (
-                update_id INTEGER PRIMARY KEY,
-                user_id INTEGER NOT NULL,
-                item_id INTEGER NOT NULL,
-                action TEXT NOT NULL
-            )
-            """
-        )
-
-    def _create_story_tables(self) -> None:
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS story_assignments (
-                item_id INTEGER PRIMARY KEY,
-                story_id INTEGER NOT NULL
-            )
-            """
-        )
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS story_meta (
-                key TEXT PRIMARY KEY,
-                value INTEGER NOT NULL
-            )
-            """
-        )
-
-    def _seed_next_story_id(self) -> None:
-        if self._stored_next_story_id() is None:
-            self._conn.execute(
-                "INSERT INTO story_meta (key, value) VALUES ('next_story_id', ?)",
-                (self._computed_next_story_id(),),
-            )
+        # Another process may hold the file for a moment: wait for it instead of failing.
+        self._conn: sqlite3.Connection = sqlite3.connect(path, timeout=30.0)
+        try:
+            schema.upgrade(self._conn)
+        except BaseException:
+            self._conn.close()
+            raise
 
     def _stored_next_story_id(self) -> int | None:
         row = self._conn.execute("SELECT value FROM story_meta WHERE key = 'next_story_id'").fetchone()
@@ -327,6 +284,95 @@ class Store:
         except sqlite3.Error:
             self._conn.rollback()
             raise
+
+    def reply(self, item_id: int, prompt_hash: str) -> str | None:
+        """What the model answered about this item to the prompt with this hash, or None."""
+        row = self._conn.execute(
+            "SELECT reply FROM replies WHERE item_id = ? AND prompt_hash = ?", (item_id, prompt_hash)
+        ).fetchone()
+        return row[0] if row is not None else None
+
+    def keep_reply(self, item_id: int, prompt_hash: str, reply: str) -> None:
+        """Remember an answer of the model. A later answer to the same prompt replaces it."""
+        self._conn.execute(
+            "INSERT OR REPLACE INTO replies (item_id, prompt_hash, reply) VALUES (?, ?, ?)",
+            (item_id, prompt_hash, reply),
+        )
+        self._conn.commit()
+
+    def collection(self, day: date, source: str) -> Collection | None:
+        """What the source brought on this day, or None when it was not asked."""
+        rows = self._collections("day = ? AND source = ?", (day.isoformat(), source))
+        return rows[0] if rows else None
+
+    def collections_before(self, day: date, source: str, days: int) -> list[Collection]:
+        """What the source brought in the `days` days before `day`, oldest first. Days without a run are absent."""
+        first = day - timedelta(days=days)
+        return self._collections(
+            "day >= ? AND day < ? AND source = ?", (first.isoformat(), day.isoformat(), source)
+        )
+
+    def _collections(self, where: str, values: tuple[str, ...]) -> list[Collection]:
+        rows = self._conn.execute(
+            "SELECT day, source, outcome, new_items, is_down, is_complete FROM collections"  # noqa: S608 -- `where` is one of the two fixed texts above
+            f" WHERE {where} ORDER BY day ASC",
+            values,
+        ).fetchall()
+        return [
+            Collection(
+                day=date.fromisoformat(row[0]),
+                source=row[1],
+                outcome=json.loads(row[2]),
+                new_items=row[3],
+                is_down=bool(row[4]),
+                is_complete=bool(row[5]),
+            )
+            for row in rows
+        ]
+
+    def keep_collection(self, collection: Collection) -> None:
+        """Mark a source as asked on a day. Asked again, the new items of both times add up: a second look that finds
+        nothing new does not make it a quiet day."""
+        self._conn.execute(
+            "INSERT INTO collections (day, source, outcome, new_items, is_down, is_complete)"
+            " VALUES (?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (day, source) DO UPDATE SET outcome = excluded.outcome,"
+            " new_items = new_items + excluded.new_items,"
+            " is_down = excluded.is_down, is_complete = excluded.is_complete",
+            (
+                collection.day.isoformat(),
+                collection.source,
+                json.dumps(collection.outcome),
+                collection.new_items,
+                int(collection.is_down),
+                int(collection.is_complete),
+            ),
+        )
+        self._conn.commit()
+
+    def take_slot(self, service: str, now: float, interval_seconds: float) -> float:
+        """Give out the next free moment for a request to `service`, at least `interval_seconds` after the last one,
+        and return it: `now` or later. The caller waits until then.
+
+        Taken inside a write transaction, so two processes never get the same slot. A last slot further ahead than
+        SLOT_HORIZON intervals was written by a clock that was wrong, and is ignored.
+        """
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = self._conn.execute(
+                "SELECT taken_at FROM request_slots WHERE service = ?", (service,)
+            ).fetchone()
+            slot = now
+            if row is not None and row[0] - now <= SLOT_HORIZON * interval_seconds:
+                slot = max(now, row[0] + interval_seconds)
+            self._conn.execute(
+                "INSERT OR REPLACE INTO request_slots (service, taken_at) VALUES (?, ?)", (service, slot)
+            )
+        except BaseException:
+            self._conn.rollback()
+            raise
+        self._conn.commit()
+        return slot
 
     def close(self) -> None:
         # sqlite3 close is idempotent, so a second close needs no guard.
