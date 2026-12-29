@@ -14,14 +14,58 @@ def _q(tag: str) -> str:
     return f"{{{_NS}}}{tag}"
 
 
-def _text(element) -> str:
+def _text(element: ET.Element | None) -> str:
     if element is None:
         return ""
     return "".join(element.itertext())
 
 
-def _collapse(element) -> str:
+def _collapse(element: ET.Element | None) -> str:
     return " ".join(_text(element).split())
+
+
+def _external_id(id_text: str) -> str:
+    external_id = id_text.rsplit("/abs/", 1)[-1] if "/abs/" in id_text else id_text
+    return re.sub(r"v\d+$", "", external_id).strip()
+
+
+def _to_utc(parsed: datetime) -> datetime:
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _published(entry: ET.Element) -> datetime | None:
+    element = entry.find(_q("published"))
+    if element is None:
+        return None
+    text = _text(element).strip()
+    if not text:
+        return None
+    parsed = datetime.fromisoformat(text.replace("Z", "+00:00") if text.endswith("Z") else text)
+    return _to_utc(parsed)
+
+
+def _tags(entry: ET.Element) -> tuple[str, ...]:
+    return tuple(
+        dict.fromkeys(term for category in entry.findall(_q("category")) if (term := category.get("term")))
+    )
+
+
+def _entry_to_item(entry: ET.Element) -> Item | None:
+    id_text = _text(entry.find(_q("id"))).strip()
+    if not id_text:
+        return None
+    external_id = _external_id(id_text)
+    return Item(
+        source="arxiv",
+        url=f"https://arxiv.org/abs/{external_id}",
+        title=_collapse(entry.find(_q("title"))),
+        summary=_collapse(entry.find(_q("summary"))),
+        published=_published(entry),
+        external_id=external_id,
+        tags=_tags(entry),
+    )
 
 
 def query_url(categories: list[str], max_results: int = 50) -> str:
@@ -59,42 +103,7 @@ def parse_feed(xml_text: str) -> list[Item]:
 
     items: list[Item] = []
     for entry in root.findall(_q("entry")):
-        id_text = _text(entry.find(_q("id"))).strip()
-        if not id_text:
-            continue
-        if "/abs/" in id_text:
-            external_id = id_text.rsplit("/abs/", 1)[-1]
-        else:
-            external_id = id_text
-        external_id = re.sub(r"v\d+$", "", external_id).strip()
-
-        published_element = entry.find(_q("published"))
-        published = None
-        if published_element is not None:
-            published_text = _text(published_element).strip()
-            if published_text:
-                parsed = datetime.fromisoformat(
-                    published_text.replace("Z", "+00:00") if published_text.endswith("Z") else published_text
-                )
-                if parsed.tzinfo is None:
-                    parsed = parsed.replace(tzinfo=UTC)
-                published = parsed.astimezone(UTC)
-
-        tags: list[str] = []
-        for category in entry.findall(_q("category")):
-            term = category.get("term")
-            if term and term not in tags:
-                tags.append(term)
-
-        items.append(
-            Item(
-                source="arxiv",
-                url=f"https://arxiv.org/abs/{external_id}",
-                title=_collapse(entry.find(_q("title"))),
-                summary=_collapse(entry.find(_q("summary"))),
-                published=published,
-                external_id=external_id,
-                tags=tuple(tags),
-            )
-        )
+        item = _entry_to_item(entry)
+        if item is not None:
+            items.append(item)
     return items

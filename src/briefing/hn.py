@@ -1,12 +1,44 @@
 """Hacker News through the Algolia search API: parse results, and retry flaky fetches."""
 
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Any
 
 from briefing.models import Item
 
 
-def parse_hits(payload: dict) -> list[Item]:
+def _published(created_at_i: Any) -> datetime | None:
+    if created_at_i is None:
+        return None
+    return datetime.fromtimestamp(created_at_i, tz=UTC)
+
+
+def _points(hit: dict[str, Any]) -> int:
+    points = hit.get("points")
+    return 0 if points is None else int(points)
+
+
+def _url(hit: dict[str, Any], external_id: str) -> str:
+    return hit.get("url") or f"https://news.ycombinator.com/item?id={external_id}"
+
+
+def _hit_to_item(hit: dict[str, Any]) -> Item | None:
+    title = hit.get("title")
+    if not title:
+        return None
+    external_id = str(hit.get("objectID"))
+    return Item(
+        source="hn",
+        url=_url(hit, external_id),
+        title=title,
+        published=_published(hit.get("created_at_i")),
+        external_id=external_id,
+        points=_points(hit),
+    )
+
+
+def parse_hits(payload: dict[str, Any]) -> list[Item]:
     """Turn an Algolia response ({"hits": [...]}) into items, in order.
 
     For each hit: source "hn"; external_id is the hit's objectID as a string;
@@ -16,31 +48,20 @@ def parse_hits(payload: dict) -> list[Item]:
     published from "created_at_i" (seconds since the epoch, UTC), or None when absent.
     A payload without "hits" gives an empty list.
     """
-    items = []
+    items: list[Item] = []
     for hit in payload.get("hits") or []:
-        title = hit.get("title")
-        if not title:
-            continue
-        external_id = str(hit.get("objectID"))
-        url = hit.get("url") or f"https://news.ycombinator.com/item?id={external_id}"
-        points = hit.get("points")
-        points = 0 if points is None else int(points)
-        created_at_i = hit.get("created_at_i")
-        published = None if created_at_i is None else datetime.fromtimestamp(created_at_i, tz=UTC)
-        items.append(
-            Item(
-                source="hn",
-                url=url,
-                title=title,
-                published=published,
-                external_id=external_id,
-                points=points,
-            )
-        )
+        item = _hit_to_item(hit)
+        if item is not None:
+            items.append(item)
     return items
 
 
-def fetch_with_retry(fetch, attempts: int = 3, delay: float = 1.0, sleep=time.sleep) -> dict:
+def fetch_with_retry(
+    fetch: Callable[[], dict[str, Any]],
+    attempts: int = 3,
+    delay: float = 1.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
     """Call `fetch()` and return its result.
 
     If it raises TimeoutError or OSError, wait and try again, up to `attempts` calls in total.
@@ -56,3 +77,4 @@ def fetch_with_retry(fetch, attempts: int = 3, delay: float = 1.0, sleep=time.sl
                 raise
             sleep(current_delay)
             current_delay *= 2
+    raise RuntimeError("fetch_with_retry requires at least one attempt")

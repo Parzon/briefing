@@ -21,7 +21,8 @@ Telegram MarkdownV2 rules followed here (from the Bot API documentation):
 
 import datetime
 import hashlib
-from urllib.parse import urlsplit
+from dataclasses import dataclass
+from urllib.parse import SplitResult, urlsplit
 
 from briefing.models import Item
 
@@ -36,6 +37,14 @@ ELLIPSIS = "…"
 BUTTONS = (("up", "\U0001f44d"), ("down", "\U0001f44e"), ("save", "Save"))
 
 
+def _is_control_or_bidi(ch: str) -> bool:
+    return ord(ch) <= 31 or 127 <= ord(ch) <= 159 or ch in BIDI_CONTROLS
+
+
+def _escape_specials(text: str, specials: str) -> str:
+    return "".join("\\" + ch if ch in specials else ch for ch in text)
+
+
 def escape_text(text: str) -> str:
     """Escape text for plain MarkdownV2 text or link text: put "\\" before every character in SPECIAL.
 
@@ -46,7 +55,7 @@ def escape_text(text: str) -> str:
     All other characters, including letters outside ASCII, emoji, "<", "&", "'", '"', ",", ":", "/",
     "?", "%" and "@", are left alone.
     """
-    return "".join("\\" + ch if ch in SPECIAL else ch for ch in text)
+    return _escape_specials(text, SPECIAL)
 
 
 def escape_url(url: str) -> str:
@@ -54,7 +63,7 @@ def escape_url(url: str) -> str:
 
     As a Python string literal: escape_url("https://e.example/a_(b)") == "https://e.example/a_(b\\\\)"
     """
-    return "".join("\\" + ch if ch in ")\\" else ch for ch in url)
+    return _escape_specials(url, ")\\")
 
 
 def clean(text: str) -> str:
@@ -72,7 +81,7 @@ def clean(text: str) -> str:
     for ch in text:
         if ch.isspace():
             chars.append(" ")
-        elif ord(ch) <= 31 or 127 <= ord(ch) <= 159 or ch in BIDI_CONTROLS:
+        elif _is_control_or_bidi(ch):
             continue
         else:
             chars.append(ch)
@@ -105,20 +114,23 @@ def safe_url(url: str) -> str | None:
     returned unchanged (no case changes, no normalisation).
     """
     stripped = url.strip()
-    if not stripped or len(stripped) > MAX_URL:
+    if not stripped or len(stripped) > MAX_URL or _has_forbidden_character(stripped):
         return None
-    for ch in stripped:
-        if ch.isspace() or ord(ch) <= 31 or 127 <= ord(ch) <= 159 or ch in BIDI_CONTROLS:
-            return None
-    try:
-        parts = urlsplit(stripped)
-    except ValueError:
-        return None
-    if parts.scheme.lower() not in ("http", "https"):
-        return None
-    if not parts.netloc:
+    parts = _split_url(stripped)
+    if parts is None or parts.scheme.lower() not in ("http", "https") or not parts.netloc:
         return None
     return stripped
+
+
+def _has_forbidden_character(text: str) -> bool:
+    return any(ch.isspace() or _is_control_or_bidi(ch) for ch in text)
+
+
+def _split_url(url: str) -> SplitResult | None:
+    try:
+        return urlsplit(url)
+    except ValueError:
+        return None
 
 
 def callback_data(action: str, item: Item) -> str:
@@ -130,40 +142,68 @@ def callback_data(action: str, item: Item) -> str:
     hashlib.sha256(key.encode("utf-8")).hexdigest().
     callback_data("up", Item(source="hn", url="https://x.example/", title="t", id=7)) == "up|id:7"
     """
-    key = f"id:{item.id}" if item.id is not None else "u:" + item.url
+    key = _callback_key(item)
     data = action + "|" + key
     if len(data.encode("utf-8")) <= MAX_CALLBACK_BYTES:
         return data
-    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    return action + "|h:" + digest[:32]
+    return action + "|h:" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
 
 
-def _render_entry(entry: dict, number: int, truncated_prefix=None) -> str:
+def _callback_key(item: Item) -> str:
+    return f"id:{item.id}" if item.id is not None else "u:" + item.url
+
+
+@dataclass(frozen=True)
+class _PreparedEntry:
+    title: str
+    source: str
+    tags: str
+    reason: str
+    url: str | None
+
+
+def _prepare_entry(entry: dict) -> _PreparedEntry:
     item = entry["item"]
-    title = shorten(clean(item.title), LIMITS["title"])
-    if not title:
-        title = "(untitled)"
-    source = shorten(clean(item.source), LIMITS["source"])
-    tags = shorten(clean(", ".join(item.tags)), LIMITS["tags"])
-    reason = shorten(clean(entry["reason"]), LIMITS["reason"])
-    url = safe_url(item.url)
-    if url is not None:
-        link = "[" + escape_text(title) + "](" + escape_url(url) + ")"
-    else:
-        link = escape_text(title)
-    first = f"{number}\\. {link} \\({escape_text(source)}, score {escape_text(f'{entry["score"]:.1f}')}\\)"
-    if tags:
-        first += f" \\[{escape_text(tags)}\\]"
-    lines = [first]
+    title = shorten(clean(item.title), LIMITS["title"]) or "(untitled)"
+    return _PreparedEntry(
+        title=title,
+        source=shorten(clean(item.source), LIMITS["source"]),
+        tags=shorten(clean(", ".join(item.tags)), LIMITS["tags"]),
+        reason=shorten(clean(entry["reason"]), LIMITS["reason"]),
+        url=safe_url(item.url),
+    )
+
+
+def _link_text(title: str, url: str | None) -> str:
+    return f"[{escape_text(title)}]({escape_url(url)})" if url is not None else escape_text(title)
+
+
+def _first_line(number: int, entry: dict, prepared: _PreparedEntry) -> str:
+    first = (
+        f"{number}\\. {_link_text(prepared.title, prepared.url)} "
+        f"\\({escape_text(prepared.source)}, score {escape_text(f'{entry["score"]:.1f}')}\\)"
+    )
+    if prepared.tags:
+        first += f" \\[{escape_text(prepared.tags)}\\]"
+    return first
+
+
+def _body_lines(entry: dict, prepared: _PreparedEntry, truncated_prefix: str | None) -> list[str]:
+    lines: list[str] = []
     if truncated_prefix is not None:
         lines.append(escape_text(truncated_prefix) + ELLIPSIS)
     else:
         summary = clean(entry["summary"])
         if summary:
             lines.append(escape_text(summary))
-    if reason:
-        lines.append("_Why:_ " + escape_text(reason))
-    return "\n".join(lines)
+    if prepared.reason:
+        lines.append("_Why:_ " + escape_text(prepared.reason))
+    return lines
+
+
+def _render_entry(entry: dict, number: int, truncated_prefix: str | None = None) -> str:
+    prepared = _prepare_entry(entry)
+    return "\n".join([_first_line(number, entry, prepared), *_body_lines(entry, prepared, truncated_prefix)])
 
 
 def _header(k: int, date: datetime.date) -> str:
@@ -193,6 +233,82 @@ def render_entry(entry: dict, number: int) -> str:
     - Every field is passed through escape_text (the url through escape_url) exactly once.
     """
     return _render_entry(entry, number)
+
+
+class _MessagePacker:
+    def __init__(self, date: datetime.date) -> None:
+        self._date = date
+        self._results: list[dict] = []
+        self._current: list[tuple[int, dict, str]] = []
+
+    def _next_header(self) -> str:
+        return _header(len(self._results) + 1, self._date)
+
+    def _keyboard_rows(self) -> list[list[dict[str, str]]]:
+        return [
+            [
+                {"text": f"{number} {label}", "callback_data": callback_data(action, entry["item"])}
+                for action, label in BUTTONS
+            ]
+            for number, entry, _ in self._current
+        ]
+
+    def _flush(self) -> None:
+        if not self._current:
+            return
+        header = self._next_header()
+        text = header + "\n\n" + "\n\n".join(rendered for _, _, rendered in self._current)
+        self._results.append(
+            {
+                "text": text,
+                "parse_mode": "MarkdownV2",
+                "reply_markup": {"inline_keyboard": self._keyboard_rows()},
+            }
+        )
+        self._current.clear()
+
+    def _truncated_render(self, entry: dict, number: int, header: str) -> str:
+        cleaned_summary = clean(entry["summary"])
+        lo, hi, best = 0, len(cleaned_summary), 0
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            candidate = _render_entry(entry, number, truncated_prefix=cleaned_summary[:mid])
+            if utf16_len(header + "\n\n" + candidate) <= MAX_MESSAGE:
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return _render_entry(entry, number, truncated_prefix=cleaned_summary[:best])
+
+    def _add_first_entry(self, number: int, entry: dict) -> None:
+        header = self._next_header()
+        rendered = _render_entry(entry, number)
+        if utf16_len(header + "\n\n" + rendered) <= MAX_MESSAGE:
+            self._current.append((number, entry, rendered))
+            return
+        self._current.append((number, entry, self._truncated_render(entry, number, header)))
+        self._flush()
+
+    def add_entry(self, number: int, entry: dict) -> None:
+        while True:
+            if not self._current:
+                self._add_first_entry(number, entry)
+                return
+            if len(self._current) >= MAX_ENTRIES_PER_MESSAGE:
+                self._flush()
+                continue
+            header = self._next_header()
+            rendered = _render_entry(entry, number)
+            tentative = header + "\n\n" + "\n\n".join([r for _, _, r in self._current] + [rendered])
+            if utf16_len(tentative) <= MAX_MESSAGE:
+                self._current.append((number, entry, rendered))
+                return
+            self._flush()
+
+    def finish(self) -> list[dict]:
+        if self._current:
+            self._flush()
+        return self._results
 
 
 def render_messages(entries: list[dict], date: datetime.date) -> list[dict]:
@@ -229,65 +345,7 @@ def render_messages(entries: list[dict], date: datetime.date) -> list[dict]:
     """
     if not entries:
         return [{"text": _header(1, date) + "\n\nNo items today\\.", "parse_mode": "MarkdownV2"}]
-
-    results: list[dict] = []
-    current: list[tuple[int, dict, str]] = []
-
-    def flush() -> None:
-        if not current:
-            return
-        header = _header(len(results) + 1, date)
-        text = header + "\n\n" + "\n\n".join(rendered for _, _, rendered in current)
-        rows = [
-            [
-                {"text": f"{number} {label}", "callback_data": callback_data(action, entry["item"])}
-                for action, label in BUTTONS
-            ]
-            for number, entry, _ in current
-        ]
-        results.append(
-            {
-                "text": text,
-                "parse_mode": "MarkdownV2",
-                "reply_markup": {"inline_keyboard": rows},
-            }
-        )
-        current.clear()
-
-    def truncated_render(entry: dict, number: int, header: str) -> str:
-        cleaned_summary = clean(entry["summary"])
-        lo, hi, best = 0, len(cleaned_summary), 0
-        while lo <= hi:
-            mid = (lo + hi) // 2
-            candidate = _render_entry(entry, number, truncated_prefix=cleaned_summary[:mid])
-            if utf16_len(header + "\n\n" + candidate) <= MAX_MESSAGE:
-                best = mid
-                lo = mid + 1
-            else:
-                hi = mid - 1
-        return _render_entry(entry, number, truncated_prefix=cleaned_summary[:best])
-
+    packer = _MessagePacker(date)
     for number, entry in enumerate(entries, start=1):
-        while True:
-            if not current:
-                header = _header(len(results) + 1, date)
-                rendered = _render_entry(entry, number)
-                if utf16_len(header + "\n\n" + rendered) <= MAX_MESSAGE:
-                    current.append((number, entry, rendered))
-                    break
-                current.append((number, entry, truncated_render(entry, number, header)))
-                flush()
-                break
-            if len(current) >= MAX_ENTRIES_PER_MESSAGE:
-                flush()
-                continue
-            header = _header(len(results) + 1, date)
-            rendered = _render_entry(entry, number)
-            tentative = header + "\n\n" + "\n\n".join([r for _, _, r in current] + [rendered])
-            if utf16_len(tentative) <= MAX_MESSAGE:
-                current.append((number, entry, rendered))
-                break
-            flush()
-    if current:
-        flush()
-    return results
+        packer.add_entry(number, entry)
+    return packer.finish()

@@ -1,6 +1,7 @@
 """A rate limiter with an injectable clock, so tests never really sleep."""
 
 import time
+from collections.abc import Callable
 
 
 class RateLimiter:
@@ -10,13 +11,21 @@ class RateLimiter:
     A negative `min_interval` raises ValueError.
     """
 
-    def __init__(self, min_interval: float, clock=time.monotonic, sleep=time.sleep):
+    def __init__(
+        self,
+        min_interval: float,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         if min_interval < 0:
             raise ValueError("min_interval must not be negative")
         self._min_interval = min_interval
         self._clock = clock
         self._sleep = sleep
-        self._last_returned = None
+        self._last_returned: float | None = None
+
+    def _seconds_remaining(self, now: float, last_returned: float) -> float:
+        return self._min_interval - (now - last_returned)
 
     def wait(self) -> float:
         """Block until at least `min_interval` seconds have passed since the previous
@@ -26,7 +35,7 @@ class RateLimiter:
         if self._last_returned is None:
             self._last_returned = now
             return 0.0
-        remaining = self._min_interval - (now - self._last_returned)
+        remaining = self._seconds_remaining(now, self._last_returned)
         if remaining <= 0:
             self._last_returned = now
             return 0.0
