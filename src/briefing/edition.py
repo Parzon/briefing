@@ -1,4 +1,4 @@
-"""Make the spoken edition of a day that is already written: spoken.txt, then spoken.wav, in the day's folder.
+"""Make what is spoken of a day that is already written: gists.json, then spoken.txt, then spoken.wav, in its folder.
 
 It runs after the digest is on the disk, so nothing here can hold the digest back. Each file is written whole and is
 its own mark: a run that was cut off goes on with the part that is missing.
@@ -9,17 +9,21 @@ import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from functools import partial
 from pathlib import Path
+from typing import Any
 
+from briefing.gist import gist_prompt, judge_gist
 from briefing.models import Item
 from briefing.outbox import add_file
 from briefing.replies import Model, ask_once
 from briefing.spoken import script_line, write_script
 from briefing.store import Store
-from briefing.story import Ask
+from briefing.story import Ask, tell
 from briefing.voice import VoiceError, speak
 
-SCRIPT, SOUND = "spoken.txt", "spoken.wav"
+GISTS, SCRIPT, SOUND = "gists.json", "spoken.txt", "spoken.wav"
+"""A few words on each entry by its url, for the agent; the script; the script as sound."""
 
 
 @dataclass
@@ -34,9 +38,13 @@ def make_edition(folder: Path, day: date, store: Store, model: Model, command: S
     """Write what is missing. A voice that fails is a problem, never an exception."""
     edition = Edition()
     script_path, sound_path = folder / SCRIPT, folder / SOUND
+    ask = _asker(store, model)
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    if not (folder / GISTS).exists() and (gists := _gists(meta, store, ask)):
+        add_file(folder / GISTS, json.dumps(gists, indent=2, ensure_ascii=False) + "\n")
+        edition.done.append(f"a few words on {len(gists)} of {len(meta['items'])} entries")
     if not script_path.exists():
-        meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
-        script = write_script(day, meta, store.find, _asker(store, model))
+        script = write_script(day, meta, store.find, ask)
         add_file(script_path, script.text)
         edition.done.append(f"spoken script {script_line(script)}")
     if not sound_path.exists():
@@ -46,6 +54,19 @@ def make_edition(folder: Path, day: date, store: Store, model: Model, command: S
         except VoiceError as error:
             edition.problems.append(f"speech: {error}")
     return edition
+
+
+def _gists(meta: dict[str, Any], store: Store, ask: Ask) -> dict[str, str]:
+    """The words by the url of the entry. Entries whose words were refused every time are absent."""
+    gists = {}
+    for shown in meta["items"]:
+        item = store.find(shown["source"], shown["url"])
+        if item is None:
+            continue
+        words = tell(item, gist_prompt(item), partial(judge_gist, item=item), ask)
+        if words is not None:
+            gists[item.url] = words
+    return gists
 
 
 def _asker(store: Store, model: Model) -> Ask:

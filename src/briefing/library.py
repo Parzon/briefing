@@ -1,11 +1,12 @@
 """The digests of the last days, read from the outbox for somebody who asks about them."""
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
 
 from briefing.ear import spoken_name
-from briefing.edition import SCRIPT
+from briefing.edition import GISTS, SCRIPT
 from briefing.shown import MEMORY_DAYS, digests_until
 from briefing.text import clean
 from briefing.wishes import Wish
@@ -26,6 +27,7 @@ class Entry:
     summary: str
     reason: str
     score: float
+    gist: str = ""  # a few words that can be spoken after its name, "" when there are none
 
     @property
     def spoken_title(self) -> str:
@@ -50,14 +52,14 @@ def load(outbox: Path, today: date) -> Digests:
     metas = digests_until(outbox, today, DAYS) or dict(
         list(digests_until(outbox, today, MEMORY_DAYS).items())[:1]
     )
-    entries = {
-        day: [
-            entry
+    entries = {}
+    for day, meta in metas.items():
+        gists = _gists(outbox / day.isoformat() / GISTS)
+        entries[day] = [
+            replace(entry, gist=gists.get(entry.url, ""))
             for place, item in enumerate(meta["items"], start=1)
             if (entry := _entry(day, place, item)) is not None
         ]
-        for day, meta in metas.items()
-    }
     reading = {
         day: [
             clean(entry["text"])
@@ -73,6 +75,17 @@ def load(outbox: Path, today: date) -> Digests:
 def _script(path: Path) -> str:
     """The spoken edition of a day, "" when there is none."""
     return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
+def _gists(path: Path) -> dict[str, str]:
+    """The few words on each entry by its url; {} when the file is missing or damaged, since the names do without."""
+    try:
+        gists = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(gists, dict):
+        return {}
+    return {url: clean(words) for url, words in gists.items() if isinstance(words, str)}
 
 
 def _entry(day: date, place: int, item: object) -> Entry | None:

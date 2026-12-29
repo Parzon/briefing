@@ -6,6 +6,8 @@ from briefing.facts import numbers
 
 MOST_WORDS_PER_SENTENCE = 20
 
+_COUNTS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
+
 _UNSPEAKABLE = re.compile(r"[*_#<>{}()\[\]|\\`~^=@/;]|https?:|www\.|\n")
 
 # Written style and the phrases of abstracts. Nobody says these to a friend.
@@ -52,6 +54,11 @@ def spoken_numbers(text: str) -> list[str]:
         for number in numbers(text)
         if number.text.lower() != "one" and not re.search(r"[^\W\d_][-.]?$", text[: number.start])
     ]
+
+
+def in_words(count: int) -> str:
+    """A small count as a word: "seven"."""
+    return _COUNTS[count - 1] if 1 <= count <= len(_COUNTS) else str(count)
 
 
 def is_round(number: str) -> bool:

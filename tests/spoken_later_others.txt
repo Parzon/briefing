@@ -1,0 +1,29 @@
+# A second list, written after the rules and run once before they were touched again:
+# 21 of 27 were right at first sight.
+other | dim the lights a bit
+other | is it going to rain
+other | lock the door please
+other | start the fan
+other | put on a song
+other | skip this song
+other | pause the music
+other | how long until my meeting
+other | add milk to the shopping list
+other | what is the capital of France
+other | did the backup run last night
+other | stop the timer
+other | is anybody at the door
+other | how warm is it in the bedroom
+other | write an email to Asha
+other | what is 15 percent of 80
+other | book a table for two
+other | turn it off
+other | lights
+other | good night
+today | what's cooking in AI today
+today | anything on the radar
+today | lighten me up with the news
+today | what arrived today
+today | tell me the important stuff
+today | give me my morning brief
+today | what do I need to know

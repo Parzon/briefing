@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from briefing.agent import HELP, answer
+from briefing.models import Item
+from briefing.store import Store
 
 TODAY = date(2027, 1, 7)  # a Thursday
 NEWS = [
@@ -34,9 +36,9 @@ WITH_ONE_DIGEST = {
 }
 
 
-def requests(*without):
+def requests(*without, names=("spoken_requests.txt", "spoken_requests_later.txt")):
     found = []
-    for name in ("spoken_requests.txt", "spoken_requests_later.txt"):
+    for name in names:
         for line in (Path(__file__).parent / name).read_text(encoding="utf-8").splitlines():
             if not line.startswith(("#", *without)):
                 found.append(tuple(line.split(" | ")))
@@ -129,3 +131,57 @@ def test_what_is_not_in_the_news_is_said_plainly(one_digest):
         ask(one_digest, "anything about football")
         == "Nothing about football in the news of the last seven days."
     )
+
+
+TEN = ["Oak", "Birch", "Cedar", "Atlas", "Elm", "Fir", "Ginkgo", "Hazel", "Ivy", "Juniper"]
+NUMBERS = ("spoken_numbers.txt", "spoken_later_numbers.txt")
+OTHERS = ("spoken_for_others.txt", "spoken_later_others.txt")
+
+
+@pytest.fixture(scope="module")
+def ten(tmp_path_factory):
+    outbox = tmp_path_factory.mktemp("ten")
+    write(outbox, "2027-01-07", [(name, f"About {name}.") for name in TEN])
+    store = Store(str(outbox / "db"))
+    for number, name in enumerate(TEN):
+        store.add(Item("rss", f"https://e.example/2027-01-07/{number}", name, f"The text on {name}."))
+    yield outbox, store
+    store.close()
+
+
+def whole_answer(ten, words, context=""):
+    outbox, store = ten
+    return answer(json.dumps({"request": words, "said": words, "context": context}), outbox, store, TODAY)
+
+
+@pytest.mark.parametrize(("want", "words"), requests(names=(*NUMBERS, *OTHERS)))
+def test_misheard_numbers_and_questions_for_somebody_else(ten, want, words):
+    found = whole_answer(ten, words)
+    if want == "other":
+        assert found.not_mine
+        assert json.loads(found.as_line()) == {"reply": "That is not one for the news.", "not_mine": True}
+    elif want == "today":
+        assert found.reply.startswith("10 things today")
+    else:
+        name = TEN[int(want) - 1]
+        assert found.reply.startswith(
+            (f"Number {want}, {name}.", f"Kept: {name}.", f"Marked as not wanted: {name}.")
+        )
+
+
+@pytest.mark.parametrize(
+    "words", ["no, then tell me the news", "no, for me the news", "number please, the news"]
+)
+def test_words_that_are_no_number(ten, words):
+    assert whole_answer(ten, words).reply.startswith("10 things today")
+
+
+def test_the_orchestrator_finds_the_end_of_the_list(ten):
+    asked = [whole_answer(ten, f'Everything about this, for a question: "number {n}"') for n in range(1, 13)]
+    assert [name in found.material for name, found in zip(TEN, asked, strict=False)] == [True] * 10
+    assert [found.material for found in asked[10:]] == ["", ""]
+
+
+def test_a_question_for_others_that_names_an_entry_is_ours(ten):
+    assert whole_answer(ten, "play Atlas").reply.startswith("Number 4, ")
+    assert not whole_answer(ten, 'Everything about this, for a question: "how warm is it"').not_mine

@@ -7,7 +7,7 @@ from briefing.library import Digests, Entry
 from briefing.wishes import Wish, last_spoken, sounds_like
 
 CLOSE_ENOUGH = 0.8  # how alike a misheard name and the real one have to be
-SAME_LIST_CHARACTERS = 40  # two titles this close together were read out in one list
+SAME_LIST_CHARACTERS = 40  # two titles this close together were read out in one list, even in two sentences
 
 
 def by_name(digests: Digests, text: str) -> Entry | None:
@@ -64,7 +64,7 @@ def last_mentioned(digests: Digests, context: str) -> Entry | None:
 
 
 def read_out_last(digests: Digests, context: str) -> list[Entry]:
-    """The entries whose titles were spoken last, close enough together to be one list, in the order of the talk."""
+    """The entries whose titles were spoken last, in one sentence or close together, in the order of the talk."""
     mentions = sorted(
         (
             (*span, entry)
@@ -78,7 +78,8 @@ def read_out_last(digests: Digests, context: str) -> list[Entry]:
     for start, end, entry in reversed(mentions):
         if found and end > next_start:
             continue  # a title that stands inside the one after it
-        if found and next_start - end >= SAME_LIST_CHARACTERS:
+        between = context[end:next_start]
+        if found and len(between) >= SAME_LIST_CHARACTERS and re.search(r"[.!?]\s|\n", between):
             break
         found.insert(0, entry)
         next_start = start

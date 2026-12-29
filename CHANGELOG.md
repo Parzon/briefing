@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Asked for the news, `briefing agent` says in a few words what the first three are, and how many more there are. "The rest" tells the others in the same way. The words are made in the morning run and stored in `gists.json` of the day; they need `"speech"` in the config.
+- Numbers are understood as they are misheard: "number fives", "number for", "the ate one", "number sick".
+- What is plainly no question about the news is handed back with `"not_mine": true`.
 - `briefing agent` simply tells the news: for briefing, digest, "digestive", updates, headlines and whatever fits no other rule. When the wanted day or week is not there, the nearest news is told at once. The help text comes only when somebody asks for it.
 - The news of the week include today; what you missed does not. "Monday's news", "the top story" and "tell me more" are understood.
 - All titles of a day fit into two sentences, which is what a voice says.

@@ -13,7 +13,7 @@ from datetime import date
 from functools import partial
 from typing import Any
 
-from briefing.ear import for_the_ear, spoken_name
+from briefing.ear import for_the_ear, in_words, spoken_name
 from briefing.models import Item
 from briefing.story import (
     Ask,
@@ -31,7 +31,6 @@ MAX_READING_ENTRIES = 6  # the written digest has them all
 MIN_SUMMARY_CHARACTERS = 250  # with less than this about an entry, a model could only invent a story
 
 _ORDINALS = ("th", "st", "nd", "rd")
-_COUNTS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
 _PLACES = ("first", "second", "third")
 _SOURCES = {
     "arxiv": "arXiv",
@@ -69,7 +68,7 @@ def write_script(
     paragraphs.extend(_stories(told, ask))
     if lines:
         opening = (
-            f"And the other {_in_words(len(lines))}, in a sentence each." if told else "In a sentence each."
+            f"And the other {in_words(len(lines))}, in a sentence each." if told else "In a sentence each."
         )
         paragraphs.append(" ".join([opening, *(line or _bare_line(item) for item, line in lines)]))
     if reading or items:
@@ -130,15 +129,11 @@ def _greeting(day: date, reading_count: int, items: Sequence[Item], told_count: 
         return opening if reading_count else f"{opening} There is nothing new today."
     sources = list(dict.fromkeys(_SOURCES.get(item.source, item.source) for item in items))
     named = " and ".join([", ".join(sources[:-1]), sources[-1]] if len(sources) > 1 else sources)
-    count = "One thing" if len(items) == 1 else f"{_in_words(len(items)).capitalize()} things"
+    count = "One thing" if len(items) == 1 else f"{in_words(len(items)).capitalize()} things"
     opening = f"{opening} {count} today, from {named}."
     if told_count and told_count < len(items):
-        return f"{opening} {_in_words(told_count).capitalize()} I tell you about, the rest I only name."
+        return f"{opening} {in_words(told_count).capitalize()} I tell you about, the rest I only name."
     return opening
-
-
-def _in_words(count: int) -> str:
-    return _COUNTS[count - 1] if 1 <= count <= len(_COUNTS) else str(count)
 
 
 def _reading_paragraphs(reading: Sequence[dict[str, Any]]) -> list[str]:

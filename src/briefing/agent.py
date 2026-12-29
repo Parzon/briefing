@@ -14,8 +14,8 @@ from pathlib import Path
 from briefing.finding import by_name, by_subject, guess, last_mentioned, misheard, names_all, read_out_last
 from briefing.library import Digests, Entry, load, newest_day, wanted_day
 from briefing.store import Store
-from briefing.telling import HELP, LISTS, Answer, more, news, vote, which_one
-from briefing.wishes import VOTES, Kind, Wish, asked_question, understand
+from briefing.telling import HELP, LISTS, NOT_MINE, Answer, more, news, vote, which_one
+from briefing.wishes import VOTES, Kind, Wish, asked_question, is_for_others, understand
 
 __all__ = ["HELP", "Answer", "RequestError", "answer"]
 
@@ -38,6 +38,8 @@ def answer(text: str, outbox: Path, store: Store | None, today: date) -> Answer:
     if wish.kind is Kind.UNKNOWN and (heard := understand(said)).kind is not Kind.UNKNOWN:
         wish = heard
     named = by_name(digests, f"{request} {said}")
+    if named is None and wish.kind in (Kind.UNKNOWN, *VOTES) and is_for_others(request):
+        return NOT_MINE
     if named is None and wish.kind is Kind.UNKNOWN:
         named = guess(digests, wish, request, context)
     if named is not None and wish.kind in (Kind.UNKNOWN, Kind.NEWS):
@@ -52,13 +54,18 @@ def answer(text: str, outbox: Path, store: Store | None, today: date) -> Answer:
 
 def _everything(question: str, context: str, digests: Digests, store: Store | None, today: date) -> Answer:
     """What is known about the entry that a question is about. The words of the question describe what the owner does not
-    understand, so they are no search: its name counts, or the place in the list, and then what was spoken of last."""
+    understand, so they are no search: its name counts, or its number, and then what was spoken of last. A number that
+    does not exist brings no material: that is how the orchestrator finds the end of the list."""
     wish = understand(question)
+    if wish.place is not None:
+        return _by_number(digests, wish, context, store, today)
     found = by_name(digests, question) or misheard(digests, question) or last_mentioned(digests, context)
-    if found is None and wish.place is not None and digests.entries:
-        by_place = digests.entries[next(iter(digests.entries))]
-        found = next((entry for entry in by_place if entry.place == wish.place), None)
     return more(found, digests, store) if found is not None else which_one(digests, context, today)
+
+
+def _by_number(digests: Digests, wish: Wish, context: str, store: Store | None, today: date) -> Answer:
+    found = _by_place(digests, wish, context, store, today)
+    return more(found, digests, store) if isinstance(found, Entry) else replace(found, material="")
 
 
 def _find(

@@ -1,0 +1,36 @@
+# A second list of numbers, written after the rules and run once before they were touched again:
+# 24 of 34 were right at first sight. Ten entries.
+1 | open number one's
+1 | number wan
+1 | the number one paper please
+2 | tell me about number tool
+2 | the second ones
+2 | and number two?
+3 | number threat
+3 | what about the third
+3 | number 3rd
+4 | tell me more about number four's please
+4 | number ford
+4 | the fourth's one
+5 | tell me more about the number five
+5 | give me number fight
+5 | number five fives
+5 | I would like to hear number fives now
+6 | number success
+6 | explain number sick to me
+6 | story six
+7 | number severn
+7 | read number seven again
+8 | number eight's
+8 | what is number aids about
+8 | the eights one
+9 | number knights
+9 | more about nine
+10 | number tenth
+10 | number tend
+10 | number 10's
+today | give me the numbers of today
+today | read the headlines to me
+today | are there more than two for me today
+today | the news, but no more than five minutes
+other | what is number of lights that are on

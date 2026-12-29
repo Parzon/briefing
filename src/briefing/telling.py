@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
-from briefing.ear import for_the_ear, without_tag
+from briefing.ear import for_the_ear, in_words, without_tag
 from briefing.finding import read_out_last
 from briefing.library import DAYS, Digests, Entry, day_name, newest_day, wanted_day
 from briefing.material import material
@@ -34,13 +34,20 @@ class Answer:
     reply: str
     show: str = ""
     material: str = ""
+    not_mine: bool = False  # nothing was done or looked up: somebody else should be asked
 
     def as_line(self) -> str:
         """The last line of the protocol."""
-        fields = {"reply": self.reply, "show": self.show, "material": self.material}
-        return json.dumps(
-            {name: text for name, text in fields.items() if text or name == "reply"}, ensure_ascii=False
-        )
+        texts = {"reply": self.reply, "show": self.show, "material": self.material}
+        fields: dict[str, str | bool] = {
+            name: text for name, text in texts.items() if text or name == "reply"
+        }
+        if self.not_mine:
+            fields["not_mine"] = True
+        return json.dumps(fields, ensure_ascii=False)
+
+
+NOT_MINE = Answer("That is not one for the news.", not_mine=True)
 
 
 def news(digests: Digests, wish: Wish, store: Store | None, today: date) -> Answer:
@@ -58,7 +65,7 @@ def news(digests: Digests, wish: Wish, store: Store | None, today: date) -> Answ
             "Today's news is not there yet" if wanted == today else f"Nothing from {day_name(wanted, today)}"
         )
         opening = f"{nothing}, so here is the news of {day_name(day, today)}"
-    return Answer(_titles_told(opening, entries, reading), _list_for_screen(day, entries, reading))
+    return Answer(_titles_told(opening, entries, reading), _list_for_screen(day, entries, reading, store))
 
 
 def _rest(digests: Digests, wish: Wish, store: Store | None, today: date) -> Answer:
@@ -66,27 +73,40 @@ def _rest(digests: Digests, wish: Wish, store: Store | None, today: date) -> Ans
     rest = digests.entries[day][TITLES_AT_ONCE:]
     if not rest:
         return Answer("That was all of it.")
-    return Answer(f"{_numbered(rest)}.", _list_for_screen(day, digests.entries[day], digests.reading[day]))
+    # a long list in two sentences, so that a voice says both
+    half = len(rest) if len(rest) <= TITLES_AT_ONCE else (len(rest) + 1) // 2
+    parts = [rest[:half], rest[half:]]
+    reply = " ".join(f"{_numbered(part)}." for part in parts if part)
+    return Answer(reply, _list_for_screen(day, digests.entries[day], digests.reading[day], store))
 
 
 def _titles_told(opening: str, entries: Sequence[Entry], reading: Sequence[str] = ()) -> str:
-    """The first titles in the first sentence, the others and the owner's own list in the second: with one sentence for
-    each title, a voice that says two sentences told only the first."""
+    """The first entries with a few words each in the first sentence, what is left in the second, because a voice says no
+    more than two. The others are counted; without any words on the first ones they are named, so that there is something
+    to choose from."""
     first = opening[0].upper() + opening[1:]
     if entries:
         first += f": {_numbered(entries[:TITLES_AT_ONCE])}"
-    others = [entry.spoken_title.rstrip("?!.") for entry in entries[TITLES_AT_ONCE:]]
-    second = [_joined(others)] if others else []
-    if reading:
-        own = _joined([for_the_ear(text).rstrip("?!.") for text in reading[:TITLES_AT_ONCE]])
-        second.append(f"from your own list {own}")
+    others = entries[TITLES_AT_ONCE:]
+    own = (
+        f"from your own list {_joined([for_the_ear(text).rstrip('?!.') for text in reading[:TITLES_AT_ONCE]])}"
+        if reading
+        else ""
+    )
+    if any(entry.gist for entry in entries[:TITLES_AT_ONCE]):
+        second = [f"{in_words(len(others))} more"] if others else []
+        second += [own] if own else []
+        return f"{first}. And {', and '.join(second)}." if second else f"{first}."
+    second = [_joined([entry.spoken_title.rstrip("?!.") for entry in others])] if others else []
+    second += [own] if own else []
     return f"{first}. Then {', and '.join(second)}." if second else f"{first}."
 
 
 def _numbered(entries: Sequence[Entry], first: int | None = None) -> str:
-    """The titles with their places, or counted from `first` for a list from several days."""
+    """The titles with their places, or counted from `first` for a list from several days, and a few words on each."""
     return "; ".join(
         f"Number {entry.place if first is None else first + offset}, {entry.spoken_title.rstrip('?!.')}"
+        + (f", {entry.gist}" if entry.gist else "")
         for offset, entry in enumerate(entries)
     )
 
@@ -109,7 +129,7 @@ def _week(digests: Digests, wish: Wish, store: Store | None, today: date) -> Ans
         )
         return Answer(
             _titles_told(opening, only, digests.reading[days[0]]),
-            _list_for_screen(days[0], only, digests.reading[days[0]]),
+            _list_for_screen(days[0], only, digests.reading[days[0]], store),
         )
     entries = digests.all()
     return _best_of(
@@ -135,7 +155,7 @@ def _missed(digests: Digests, wish: Wish, store: Store | None, today: date) -> A
     entries = digests.entries[today]
     return Answer(
         _titles_told(opening, entries, digests.reading[today]),
-        _list_for_screen(today, entries, digests.reading[today]),
+        _list_for_screen(today, entries, digests.reading[today], store),
     )
 
 
@@ -238,12 +258,21 @@ def _stored(entry: Entry, store: Store | None) -> Item | None:
     return store.find(entry.source, entry.url) if store is not None else None
 
 
-def _list_for_screen(day: date, entries: Sequence[Entry], reading: Sequence[str]) -> str:
+def _list_for_screen(day: date, entries: Sequence[Entry], reading: Sequence[str], store: Store | None) -> str:
     lines = [f"**{day:%A}, {day.day} {day:%B}**", ""]
     if reading:
         lines.extend(["From your reading list:", *(f"- {_markdown(text)}" for text in reading), ""])
-    lines.extend(f"{entry.place}. {_link(entry)}" for entry in entries)
+    lines.extend(
+        f"{entry.place}. {_link(entry)}: {_markdown(_what_it_is(entry, store))}" for entry in entries
+    )
     return "\n".join(lines)
+
+
+def _what_it_is(entry: Entry, store: Store | None) -> str:
+    """One line on an entry. The summary of an entry without a text is a guess from its title, so it is not used."""
+    item = _stored(entry, store)
+    has_text = item is None or item.summary != ""
+    return entry.gist or (entry.summary if has_text else "only the title is known")
 
 
 def _link(entry: Entry) -> str:

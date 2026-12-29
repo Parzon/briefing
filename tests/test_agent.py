@@ -245,7 +245,7 @@ def test_a_question_that_the_talk_could_not_answer(named):
         ("What do you mean by memory?", 2),
         ("What do you mean, memory in the last place?", 1),
         ("And murdoku bench, what does it measure?", 3),
-        ("What about the fourth one?", 2),  # what was spoken of last counts before a place in the list
+        ("What about the fourth one?", 4),
     ):
         assert ask(named, None, everything(question), context=told).reply.startswith(f"Number {place}, ")
     assert ask(named, None, everything("Is the fourth one good?")).reply.startswith("Number 4, ")
@@ -265,7 +265,7 @@ def test_a_misheard_name_is_never_enough_for_a_vote(named, tmp_path):
 def test_the_exact_words_are_used_when_the_request_says_nothing(outbox, store):
     assert ask(outbox, store, "Repeat.", said="the second one").reply.startswith("Number 2, Beta")
     assert ask(outbox, store, "What can you do?").reply == HELP
-    assert ask(outbox, store, "How is the weather", said="weather").reply.startswith("4 things today: ")
+    assert ask(outbox, store, "How is the wether", said="wether").reply.startswith("4 things today: ")
 
 
 def test_what_was_missed_is_what_has_no_vote(outbox, store):
@@ -322,8 +322,9 @@ def test_asking_back_does_not_read_out_a_long_list(tmp_path):
 def test_a_vote_by_name_needs_every_word(outbox, store):
     write(outbox, TODAY - timedelta(days=1), entry("Keep the light"))
     assert ask(outbox, store, "keep the quantization one").reply == "Kept: Gamma quantization."
-    for words in ("keep that one", "I am not interested", "keep the bedroom light on"):
+    for words in ("keep that one", "I am not interested", "keep the blue chairs"):
         assert ask(outbox, store, words).reply.startswith("Which one do you mean, ")
+    assert ask(outbox, store, "keep the bedroom light on").not_mine
     assert list(store.vote_totals()) == [3]
 
 
