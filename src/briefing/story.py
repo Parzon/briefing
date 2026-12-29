@@ -7,7 +7,14 @@ the source that hold the surprise. A refused answer goes back with the reasons, 
 import re
 from collections.abc import Callable
 
-from briefing.ear import MOST_WORDS_PER_SENTENCE, is_round, problems_for_the_ear, spoken_name, spoken_numbers
+from briefing.ear import (
+    MOST_WORDS_PER_SENTENCE,
+    for_the_ear,
+    is_round,
+    problems_for_the_ear,
+    spoken_name,
+    spoken_numbers,
+)
 from briefing.facts import unknown_facts, unknown_numbers
 from briefing.models import Item
 from briefing.reader import parse_object
@@ -119,7 +126,8 @@ def line_prompt(item: Item) -> str:
     opening = (
         f'Begin with its name, "{name}". Never say a subtitle.'
         if is_a_name(item)
-        else "The title is not a name: do not say it. Say who found, said or did what."
+        else 'The title is not a name: do not say it. Say who found, said or did what: "Somebody ranks ...", '
+        '"There is a list of ...". Never begin with "This" or "It", the friend sees nothing to point at.'
     )
     return (
         f"Say in one sentence of at most {LINE_WORDS} words what this is, to a friend who listens and sees nothing.\n"
@@ -136,9 +144,12 @@ def line_prompt(item: Item) -> str:
 
 
 def is_a_name(item: Item) -> bool:
-    """Whether the title begins with the name of a thing: a paper or project, not the headline of a post."""
-    is_thing = item.source != "rss" and (item.source != "hn" or item.title.startswith("Show HN: "))
-    return is_thing and len(spoken_name(item.title).split()) <= MOST_WORDS_OF_A_NAME
+    """Whether the title begins with the name of a thing: a paper or project, not the headline of a post. On Hacker
+    News a name is followed by what the thing is, as in "zLLM: primitives for local models"."""
+    name = spoken_name(item.title)
+    if item.source == "rss" or len(name.split()) > MOST_WORDS_OF_A_NAME:
+        return False
+    return item.source != "hn" or item.title.startswith("Show HN: ") or name != for_the_ear(item.title)
 
 
 def _as_item(item: Item) -> str:
@@ -219,6 +230,10 @@ def judge_line(reply: str, item: Item) -> tuple[str, list[str]]:
     if len(counted := spoken_numbers(line)) > 1:
         problems.append(f"it has {len(counted)} numbers, one at most is allowed")
     problems.extend(f'"{fact}" is not in the item' for fact in unknown_facts(line, source_text(item)))
+    if re.match(r"(?:this|it|these|they|here)\b", line, re.IGNORECASE):
+        problems.append("it begins by pointing at something that a listener cannot see")
+    if copied := _copied_run(line, item.summary):
+        problems.append(f'"{copied}" is recited from the item, say it in your own words')
     problems.extend(_evidence_problems(line, _tidy(data["evidence"]), item, least_words=2))
     return line, problems
 

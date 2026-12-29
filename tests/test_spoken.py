@@ -144,6 +144,10 @@ def test_one_line_for_what_is_only_named():
             "A small memory of earlier",
         ),
         line("Last Place gives a coding agent a memory of its repairs.", "a memory of its repairs"),
+        line("This gives a coding agent a memory of its repairs.", "A small memory of earlier repairs"),
+        line(
+            "An account of losses keeps the agent from getting worse.", "an account of losses keeps the agent"
+        ),
         line("Nvidia sells memory for agents.", "A small memory of earlier repairs"),
         json.dumps({"line": "x."}),
         "",
@@ -157,7 +161,9 @@ def test_one_line_for_what_is_only_named():
         ("arxiv", "NumericBridge: Mitigating Things", True),
         ("arxiv", "Memory in the Last Place: Stored Records", False),
         ("hn", "Show HN: Atlas \u2013 on-device Wikipedia", True),
+        ("hn", "zLLM: primitives for local models", True),
         ("hn", "Local LLM Leaderboard", False),
+        ("hn", "Three Great Local LLMs: One, Two and Three", False),
         ("rss", "Quoting Boris Cherny", False),
     ],
 )
