@@ -61,7 +61,16 @@ The first version was mostly written by a language model running on one graphics
 
 ## Does the model pick better than keywords?
 
-Being measured. The method is fixed in [docs/evaluation/protocol.md](docs/evaluation/protocol.md).
+Not with the default formula. Measured on one day, 134 labelled entries, one labeller:
+
+| Order | Right among the first ten |
+|---|---|
+| the model, mean over the topics (default) | 0.30 |
+| the model, best topic (`"scoring": {"order": "best topic"}`) | 0.52, but this formula was found on the same day's labels |
+| plain keywords | 0.64 |
+| blind | 0.19 |
+
+Three entries decide between first and last, so this is a hint and no proof. [The whole result, with its doubts](docs/evaluation/result-2026-12-29.md).
 
 ## Limits
 
