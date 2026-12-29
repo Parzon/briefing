@@ -89,7 +89,11 @@ def load(outbox: Path, today: date) -> Digests:
         for day, meta in metas.items()
     }
     reading = {
-        day: [clean(str(entry["text"])) for entry in meta.get("reading_list", []) if "text" in entry]
+        day: [
+            clean(entry["text"])
+            for entry in meta.get("reading_list") or []
+            if isinstance(entry, dict) and isinstance(entry.get("text"), str)
+        ]
         for day, meta in metas.items()
     }
     return Digests(entries, reading)
