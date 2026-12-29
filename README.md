@@ -76,7 +76,7 @@ Three entries decide between first and last, so this is a hint and no proof. [Th
 
 - Nothing is sent yet: the digest is written to a folder.
 - One user, one machine, English only.
-- A new entry costs one question to the model, about 10 seconds on a free server and minutes on a crowded one.
+- A new entry costs one question to the model: about 16 seconds in a rehearsal with other work on the server, so 150 questions took about 40 minutes.
 - The check of the spoken edition sees numbers and names. It does not see a right number at the wrong thing, or a wrong claim without either.
 - The limit on questions counts per run: a run that was cut off gets a new one when it starts again.
 - Votes are counted, but the topic weights do not learn from them yet.
