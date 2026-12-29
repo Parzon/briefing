@@ -13,6 +13,17 @@ from briefing.dedupe import canonical_url
 MEMORY_DAYS = 60  # older digests are not read; a story that returns after two months may be news again
 
 
+def digests_until(outbox: Path, day: date, days: int) -> dict[date, dict[str, Any]]:
+    """The meta.json of every finished day from `days` - 1 days before `day` up to `day` itself, newest first."""
+    digests = {}
+    for days_back in range(days):
+        earlier = day - timedelta(days=days_back)
+        meta = _read_meta(outbox / earlier.isoformat())
+        if isinstance(meta.get("items"), list):
+            digests[earlier] = meta
+    return digests
+
+
 def shown_urls(outbox: Path, day: date) -> set[str]:
     """The canonical urls of every entry shown in the MEMORY_DAYS days before `day`, reading list included.
 

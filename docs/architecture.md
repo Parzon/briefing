@@ -46,6 +46,7 @@ Arrows point to what a module needs. `models` needs nothing.
 ```mermaid
 flowchart TB
   main["__main__"] --> runner
+  main --> agent --> wishes & shown & spoken & store
   main --> edition --> spoken & voice & store & outbox
   spoken --> facts & reader
   main --> config & web & lock & compare & scorecard
@@ -94,6 +95,8 @@ flowchart TB
 | `config` | Read the config file and name every problem in it | reads a file |
 | `lock` | One run at a time | a file lock |
 | `web` | The only module that opens a connection: sources and the model | no |
+| `agent` | Answer the orchestrator's questions about the digests, and vote | reads the outbox, votes through `store` |
+| `wishes` | What the spoken words ask for, by plain rules | yes |
 | `runner` | One day from config to outbox | takes fetchers, model, clock |
 | `__main__` | Command line | no |
 

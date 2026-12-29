@@ -35,6 +35,8 @@ def _decode_tags(value: str | None) -> tuple[str, ...]:
     return tuple(json.loads(value))
 
 
+OWNER_WITHOUT_TELEGRAM = 0  # no Telegram user has this id
+FIRST_OWN_VOTE = -(2**62)
 SLOT_HORIZON = 20  # how many waiting requests are believable
 
 
@@ -194,6 +196,19 @@ class Store:
         """
         self._require_known_item(vote)
         return self._insert_vote(vote)
+
+    def add_own_vote(self, item_id: int, action: str) -> bool:
+        """Store a vote that came without Telegram, by voice for example. False when the last such vote said the same.
+
+        Telegram numbers its votes from 1, and the latest vote of a user is the one with the highest number. These votes
+        belong to user OWNER_WITHOUT_TELEGRAM and are numbered up from a very low number, so the two never meet.
+        """
+        own = [vote for vote in self.votes_for(item_id) if vote.user_id == OWNER_WITHOUT_TELEGRAM]
+        if own and own[-1].action == action:
+            return False
+        highest = self._conn.execute("SELECT MAX(update_id) FROM votes WHERE update_id < 0").fetchone()[0]
+        number = FIRST_OWN_VOTE if highest is None else highest + 1
+        return self.add_vote(Vote(number, OWNER_WITHOUT_TELEGRAM, item_id, action))
 
     def votes_for(self, item_id: int) -> list[Vote]:
         """Every stored vote on the item, ordered by update_id ascending."""

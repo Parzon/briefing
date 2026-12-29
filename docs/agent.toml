@@ -1,0 +1,28 @@
+# The suggested entry for the orchestrator's agents.toml. It takes the place of the stand-in "day" for the news.
+# The paths are those of the deployed copy in ~/apps/briefing; the shell is there only to know $HOME. `[..]` may be left out, `(a|b)` is one of
+# these, `*` is any words.
+
+[[agent]]
+id = "briefing"
+name = "The Briefing"
+command = ["sh", "-c", "PYTHONPATH=$HOME/apps/briefing/current/src exec python3 -m briefing agent --db $HOME/apps/briefing/data/briefing.sqlite3 --outbox $HOME/apps/briefing/outbox"]
+good_for = "the news digest of this morning and of the last week (papers, releases, posts): the list, more about one entry, keep or reject an entry, what was missed this week. Not the calendar, mail or notes"
+examples = [
+  "what is in the news today",
+  "tell me more about the third one",
+  "keep that one",
+  "what did I miss this week",
+  "anything about small models in the briefing",
+  "I am not interested in number two",
+]
+phrases = [
+  "[whats|what is|read me|give me|tell me] [in] [the|todays|my] (briefing|news|headlines) [today|for today|this morning]",
+  "any news [today]",
+  "what did i miss [this week|in the news]",
+  "[tell me|read me] more about [the] (first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth) [one|item|story|paper]",
+  "[tell me] more about number *",
+  "keep (that|this) one",
+  "keep the (first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth) one",
+  "(that|this) [one] is worth a paper",
+]
+repeatable = true

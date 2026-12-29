@@ -103,7 +103,7 @@ def write_script(
         paragraphs.append(f"{_announcement(number, item)} {body}".strip())
     if reading or items:
         paragraphs.append("That is all for today. The links are in the written digest. Enjoy your walk.")
-    return Script("\n\n".join(_for_the_ear(text) for text in paragraphs) + "\n", len(items), worded)
+    return Script("\n\n".join(for_the_ear(text) for text in paragraphs) + "\n", len(items), worded)
 
 
 def _wording(item: Item, ask: Ask) -> str | None:
@@ -150,17 +150,17 @@ def _reading_paragraphs(reading: Sequence[dict[str, Any]]) -> list[str]:
 def _announcement(number: int, item: Item) -> str:
     kind = {"arxiv": "a paper", "hn": "from Hacker News", "rss": "from the blogs"}.get(item.source, "")
     opening = f"Number {number}, {kind}" if kind else f"Number {number}"
-    return f"{opening}: {_short_title(item.title).rstrip('.')}."
+    return f"{opening}: {short_title(item.title).rstrip('.')}."
 
 
-def _short_title(title: str) -> str:
+def short_title(title: str) -> str:
     """A title without "Show HN:", and without what follows a colon when enough stands before it."""
     title = re.sub(r"^(?:Show|Ask|Tell) HN: ", "", title)
     before, colon, _ = title.partition(": ")
     return before if colon and len(before.split()) >= 3 else title
 
 
-def _for_the_ear(text: str) -> str:
+def for_the_ear(text: str) -> str:
     """Replace what a voice stumbles over. No fact changes."""
     text = re.sub(r"\s+[–—-]\s+|[–—]", ", ", text)
     text = re.sub(r"\s*\(([^()]*)\)", r", \1,", text)

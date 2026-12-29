@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
-from briefing import compare, reader, scorecard
+from briefing import agent, compare, reader, scorecard
 from briefing import runner as _runner
 from briefing.edition import make_edition
 from briefing.email_render import render_html, render_text
@@ -62,6 +62,13 @@ def _build_parser() -> argparse.ArgumentParser:
     compare_parser.add_argument("--db", required=True)
     compare_parser.add_argument("--labels", required=True)
     compare_parser.add_argument("--interests", required=True)
+
+    agent_parser = subparsers.add_parser(
+        "agent", help="Answer one request of the orchestrator from standard input."
+    )
+    agent_parser.add_argument("--db", required=True)
+    agent_parser.add_argument("--outbox", required=True)
+    agent_parser.add_argument("--date", type=_parse_date, help="Take this day for today.")
     return parser
 
 
@@ -240,6 +247,21 @@ def _compare_command(args: argparse.Namespace, model: Callable[[str], str]) -> i
     return 0
 
 
+def _agent_command(args: argparse.Namespace) -> int:
+    today = args.date if args.date is not None else datetime.now().astimezone().date()
+    store = Store(args.db) if Path(args.db).exists() else None
+    try:
+        answer = agent.answer(sys.stdin.read(), Path(args.outbox), store, today)
+    except agent.RequestError as error:
+        print(error, file=sys.stderr)
+        return 1
+    finally:
+        if store is not None:
+            store.close()
+    print(answer.as_line(), flush=True)
+    return 0
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -254,6 +276,8 @@ def main(
         return _run_command(args, fetchers=fetchers, model=model, sleep=sleep, clock=clock)
     if args.command == "scorecard":
         return _scorecard_command(args)
+    if args.command == "agent":
+        return _agent_command(args)
     if args.command == "compare":
         return _compare_command(args, model if model is not None else _runner.http_model())
     return _digest_command(args)
