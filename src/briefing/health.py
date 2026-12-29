@@ -8,7 +8,7 @@ holiday: https://info.arxiv.org/help/availability.html , read on 29 December 202
 from collections.abc import Sequence
 from datetime import date, timedelta
 
-from briefing.store import Collection
+from briefing.models import Collection
 
 HISTORY_DAYS = 45  # how far back a caller has to look; more than any limit below
 QUIET_LIMITS = {"arxiv": 2, "hn": 3, "rss": 14}  # days in a row without anything new, by source type

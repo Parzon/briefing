@@ -1,5 +1,7 @@
+"""The records that travel between the modules."""
+
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 
 @dataclass
@@ -15,3 +17,15 @@ class Item:
     points: int = 0  # popularity signal, e.g. Hacker News points
     id: int | None = None  # row id, set by the store
     tags: tuple = ()
+
+
+@dataclass(frozen=True)
+class Collection:
+    """What one source brought on one day."""
+
+    day: date
+    source: str
+    outcome: int | str | dict[str, int | str]  # as in meta.json: a count, an error, or either per feed
+    new_items: int
+    is_down: bool  # nothing could be fetched
+    is_complete: bool  # nothing failed, so there is no reason to ask again on the same day

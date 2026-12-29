@@ -3,22 +3,25 @@
 Four zoom levels (the C4 model). Stop reading when you know enough.
 
 ## Level 1: Context
-Every morning one person gets a short, ranked list of papers, posts and releases, with a line saying why each matters.
+Every morning one person gets a short, ranked list of papers, posts and releases, with a line saying why each matters. What they saved on the phone comes first, and the same list can be heard on a walk or asked for by voice.
 
 ```mermaid
 flowchart LR
   owner([Owner])
   briefing[The Briefing]
   sources[(arXiv, Hacker News, feeds)]
+  bridge[Apple Bridge]
   model[Local language model]
-  channel[Email, later Telegram]
+  voice[cpu-voice]
   deck[Flight Deck panel]
+  orchestrator[Voice orchestrator]
 
   sources -->|new items| briefing
+  owner -->|saves a link on the phone| bridge -->|reading list| briefing
   briefing -->|one item at a time| model
-  briefing -->|digest| channel --> owner
-  owner -->|thumbs up or down| briefing
-  briefing -->|today's items| deck
+  briefing -->|a script| voice -->|sound| briefing
+  briefing -->|today's items| deck --> owner
+  owner -->|"what is in the news? keep that one"| orchestrator -->|one request| briefing
 ```
 
 ## Level 2: Containers
@@ -26,19 +29,25 @@ flowchart LR
 ```mermaid
 flowchart LR
   timer["systemd timer, once a day"] --> program["briefing run (Python, standard library)"]
-  config[("config JSON and interests.md")] --> program
-  program <--> database[("SQLite file: items, votes, stories")]
+  config[("config JSON")] --> program
+  list[("reading list, JSON lines, written by the Apple Bridge")] --> program
+  program <--> database[("SQLite file: items, votes, stories, kept answers of the model, marks")]
   program -->|"HTTP, localhost:9931"| model["llama.cpp server"]
-  program --> outbox[("outbox/DATE/: digest as text and HTML")]
+  program -->|"text in, WAV out"| voice["cpu-voice speak"]
+  program <--> outbox[("outbox/DATE/: digest as text and HTML, meta.json, spoken.txt, spoken.wav")]
+  orchestrator["orchestrator"] -->|"JSON on standard input"| agent["briefing agent"]
+  outbox --> agent
+  agent <-->|votes| database
 ```
 
 | Container | Technology | Runs as | Lost if it dies |
 |---|---|---|---|
-| `briefing run` | Python 3.12, standard library only | Once a day, then exits | Nothing: running again for the same day continues or does nothing |
-| Database | SQLite | A file | History, votes and stories |
-| Outbox | One folder per day | Files | That day's digest, which can be made again |
+| `briefing run` | Python 3.12, standard library only | Once a day, then exits. One at a time, by a file lock | Nothing: running again for the same day goes on where it stopped |
+| `briefing agent` | the same program | Once per question, for a tenth of a second | Nothing |
+| Database | SQLite, upgraded in place | A file | History, votes, stories; the model has to be asked again |
+| Outbox | One folder per day | Files | Those digests, and the memory of what was already shown |
 
-**Built and tested offline; not yet connected:** sending the email or Telegram message, and the daily timer.
+**Built and tested offline; not yet connected:** sending by email or Telegram, page watching, archive search, stories, and the learning of topic weights from votes.
 
 ## Level 3: Components
 Arrows point to what a module needs. `models` needs nothing.
@@ -64,7 +73,7 @@ flowchart TB
 
 | Module | One job | Pure? |
 |---|---|---|
-| `models` | The `Item` record | yes |
+| `models` | The records `Item` and `Collection` | yes |
 | `arxiv`, `hn`, `rss` | Turn one source's answer into items | yes |
 | `ratelimit` | Keep the agreed pause between requests, also between two processes | takes a clock and the store |
 | `collect` | Fetch from one source, store what is new | takes a fetcher |
@@ -101,11 +110,29 @@ flowchart TB
 | `__main__` | Command line | no |
 
 ## Level 4: Code
-**One item through the model.** Text from the web is untrusted. `reader.build_prompt` puts it in as data, the model has no tools, and `reader.parse_reply` accepts only the exact expected shape. A bad answer means the item is listed without a score, never dropped and never trusted.
+**One item through the model.** Text from the web is untrusted. `reader.build_prompt` puts it in as data, the model has no tools, and `reader.parse_reply` accepts only the exact expected shape. An item whose answer is refused is not in the digest of that day, and is asked about again in the next run.
 
-**Running twice.** The day's outbox folder is written under a temporary name and renamed when complete. If it exists, the run stops before fetching anything, unless forced.
+**Each stage once per day.** Every stage leaves its own mark, and a run that was cut off skips what is marked:
+
+| Stage | Done once per | The mark |
+|---|---|---|
+| Collect | day and source | a row in `collections`, only when nothing of the source failed |
+| Score, word for the ear | entry and exact question | a row in `replies`; the key is a hash of the whole prompt, so other topics or another wording ask again |
+| Write the digest | day | the folder `outbox/DATE` with its `meta.json`, written as `DATE.tmp`, flushed, then renamed |
+| Show a reading list entry | entry | its id in the `meta.json` of the digest that showed it |
+| Script, sound | day | `spoken.txt`, `spoken.wav`, each renamed into place when whole |
+
+`--force` collects and writes the day again. It never asks the model again.
+
+**One item through the voice.** `spoken.build_prompt` asks for two or three sentences. `spoken.check_wording` refuses links, symbols and wrong lengths, and `facts.unknown_facts` refuses every number and every name that is not in the entry. After a refusal the entry is announced with its title and, if it passes the same check, the summary of the digest. Entries with almost no text of their own never go to the model.
+
+**The pause between arXiv requests.** `store.take_slot` gives out moments in a write transaction: the later of now and three seconds after the last one. The caller sleeps until its moment. Two processes therefore get two different moments, and a restart finds the last one in the file.
+
+**Is a source quiet or dead?** `health` counts back from today over the days with a run on which the source could have had news. For arXiv those are the mornings after an announcement: not the weekend, and not after the batch of a holiday.
 
 ## Across all levels
-- **State** lives in the database; only `store` writes it.
-- **What comes in** is checked in `arxiv`, `hn`, `rss` (sources), `reader` (model), `votes` (Telegram) and `runner` (config).
-- **Power cut:** items already stored stay; the day's digest is either complete or absent.
+- **State** lives in the database, which only `store` and `schema` touch, and in the outbox, which only `outbox` writes. [Why both](decisions/0001-the-outbox-is-the-memory-of-what-was-shown.md).
+- **What comes in** is checked in `arxiv`, `hn`, `rss` (sources), `web` (size and time), `reading_list` (the phone), `reader` and `spoken` (model), `votes` (Telegram), `agent` (orchestrator) and `config`.
+- **What goes out** is escaped in `email_render`, `telegram_render` and `agent`.
+- **Power cut:** what was collected and answered stays; the day's digest is either complete or absent.
+- **Going back a version** is safe: upgrades of the database only add tables, which older releases ignore.

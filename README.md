@@ -1,6 +1,6 @@
 # Briefing
 
-A private daily radar. It collects papers, posts and releases, removes duplicates, lets a local model score them against your interests, and prepares a short digest.
+A private daily radar. It collects papers, posts and releases, lets a local model score them against your interests, and prepares a short digest: to read, to hear on a walk, or to ask about by voice.
 
 **Status:** runs every morning on the author's server and shows up in [Flight Deck](https://github.com/Parzon/flight-deck). Sending it by email or Telegram comes next.
 
@@ -19,7 +19,7 @@ From the digest of 29 December 2026: 262 entries fetched, 134 new ones scored by
 ```bash
 ./check                                   # style, types and all tests; needs uv
 uv run python -m briefing --help
-uv run python -m briefing run --help      # one day, from a config file to an outbox folder
+uv run python -m briefing run --config config.json --db briefing.sqlite3 --outbox outbox --date "$(date +%F)"
 ```
 
 A config file looks like this. The scoring model is any OpenAI-style server on `127.0.0.1:9931`.
@@ -30,8 +30,25 @@ A config file looks like this. The scoring model is any OpenAI-style server on `
              {"name": "blogs", "type": "rss", "feeds": ["https://simonwillison.net/atom/everything/"]}],
  "topics": ["small and local language models", "coding agents and how to check their work"],
  "weights": {"small and local language models": 3, "coding agents and how to check their work": 3},
- "limits": {"items": 10, "per_source": 4, "days": 7}}
+ "limits": {"items": 10, "per_source": 4, "days": 7},
+ "reading_list": "~/apps/home-inbox/reading-list.jsonl",
+ "speech": {"command": ["~/.local/bin/cpu-voice", "speak"]}}
 ```
+
+The last two are optional.
+
+- **Reading list:** a file with one JSON object per line, `{"id", "added", "url", "text"}`, written by another program. Its entries come first in the next digest, each once.
+- **Speech:** a program that is called with `--out FILE.wav` and gets the text on standard input, such as [cpu-voice](https://github.com/Parzon/cpu-voice). The day's folder then also has `spoken.txt` and `spoken.wav`. The digest is on the disk before the voice starts, so a voice that fails costs only the sound; running the day again tries it again.
+
+A run that was cut off is started again with the same command and goes on where it stopped. Exit codes: 0 written, 1 every source failed, 2 the config is wrong, 3 written but something failed, 4 the day was already written, 5 another run is going.
+
+### Other commands
+
+| Command | What it does |
+|---|---|
+| `briefing agent --db DB --outbox DIR` | Answers one request in words, as JSON on standard input: "what is in the news", "more about the third one", "keep that one", "what did I miss this week". [docs/agent.toml](docs/agent.toml) is the entry for a voice orchestrator |
+| `briefing scorecard --db DB --outbox DIR --date DAY` | How many picks of that week were wanted, from the votes |
+| `briefing compare --config C --db DB --labels L --interests I` | The model's order against plain keywords, on entries you labelled |
 
 ## How it is built
 
@@ -39,13 +56,19 @@ A config file looks like this. The scoring model is any OpenAI-style server on `
 
 Most of the code was written by a language model running on one graphics card (Muse Glimmer 1.5 30B). A larger model wrote the contracts and tests; the small one implemented them, one task at a time, in a sandbox, and only work that passed hidden tests was kept. Each such commit says so in its `Task:` line.
 
+## Does the model pick better than keywords?
+
+Being measured. The method is fixed in [docs/evaluation/protocol.md](docs/evaluation/protocol.md).
+
 ## Limits
 
 - Nothing is sent yet: the digest is written to a folder.
-- Every entry in the window is scored again each day, about 10 seconds each on a busy GPU. A score cache is planned.
 - One user, one machine, English only.
-- Scores are only as good as your interests file. Whether the model ranks better than plain keywords has not been measured yet; `evaluate` exists for that.
+- A new entry costs one question to the model, about 10 seconds on a free server and minutes on a crowded one.
+- The check of the spoken edition sees numbers and names. It does not see a right number at the wrong thing, or a wrong claim without either.
+- Votes are counted, but the topic weights do not learn from them yet.
+- The arXiv holidays are listed to the end of 2027.
 
 ## Licence
 
-MIT
+MIT for this code, which uses only the Python standard library. The programs it can talk to have their own: Muse Glimmer 1.5 30B behind llama.cpp for the scores, and cpu-voice (MIT, with the Kokoro voice under Apache 2.0) for the sound.

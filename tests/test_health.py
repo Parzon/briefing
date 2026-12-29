@@ -6,7 +6,7 @@ import pytest
 from world import FEED, PAPERS, World, meta, papers
 
 from briefing.health import arxiv_announced_before, quiet_warning
-from briefing.store import Collection
+from briefing.models import Collection
 
 
 def history(first, *counts):

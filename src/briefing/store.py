@@ -3,11 +3,10 @@
 import json
 import sqlite3
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
 from briefing import schema
-from briefing.models import Item
+from briefing.models import Collection, Item
 from briefing.votes import ACTIONS, Vote
 
 
@@ -38,18 +37,6 @@ def _decode_tags(value: str | None) -> tuple[str, ...]:
 OWNER_WITHOUT_TELEGRAM = 0  # no Telegram user has this id
 FIRST_OWN_VOTE = -(2**62)
 SLOT_HORIZON = 20  # how many waiting requests are believable
-
-
-@dataclass(frozen=True)
-class Collection:
-    """What one source brought on one day."""
-
-    day: date
-    source: str
-    outcome: int | str | dict[str, int | str]  # as in meta.json: a count, an error, or either per feed
-    new_items: int
-    is_down: bool  # nothing could be fetched
-    is_complete: bool  # nothing failed, so there is no reason to ask again on the same day
 
 
 class Store:

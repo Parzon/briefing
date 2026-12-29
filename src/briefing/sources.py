@@ -7,8 +7,9 @@ from typing import Any
 
 from briefing import collect
 from briefing.config import ARXIV_MAX_RESULTS
+from briefing.models import Collection
 from briefing.ratelimit import Limiter
-from briefing.store import Collection, Store
+from briefing.store import Store
 
 Outcome = int | str | dict[str, int | str]
 """New rows, or "error: <class name>"; for a source with several feeds, one of these per feed."""

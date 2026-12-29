@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased
+- What you saved on the phone comes first in the next digest, each entry once (`"reading_list"` in the config).
+- A spoken edition of about five minutes (`"speech"` in the config). Numbers and names that are not in the entry are refused.
+- `briefing agent`: ask for the news by voice, for more about one entry, keep or reject it, or hear what you missed.
+- `briefing scorecard`: how many picks of a week were wanted, from the votes.
+- `briefing compare`: the model against plain keywords on labelled entries.
+- The model is asked about an entry once, not every day. A run that was cut off goes on where it stopped.
+- The digest says when a source has gone quiet, without false alarms on weekends and holidays, and when the model did not answer.
+- An answer of a source that is larger than 10 MB or takes longer than two minutes is refused, for that source only.
+- The pause between arXiv requests holds between processes and after a restart. Two runs at once are refused (exit code 5).
+- Databases of earlier versions are upgraded when they are opened, in one transaction.
 - A whole day can be run from a config file: collect, remove duplicates, score, rank, write the digest.
 - Interests file, archive search, stories across days, page-change watching, Telegram messages and votes, ranking evaluation.
 - Project moved to the standard layout: `src/`, one `./check`, CI, architecture at four levels.
