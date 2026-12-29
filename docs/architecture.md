@@ -53,7 +53,8 @@ flowchart TB
   pipeline --> rank & reader
   stories --> cluster
   store --> schema
-  telegram_render & votes --> store
+  votes --> store
+  telegram_render & email_render --> text
 ```
 
 | Module | One job | Pure? |
@@ -75,6 +76,7 @@ flowchart TB
 | `shown` | What earlier digests already showed, read from the outbox | reads files |
 | `search`, `weekly` | Search the archive; the weekly report | yes |
 | `changes` | What changed on a watched page | yes |
+| `text` | Untrusted text as one tidy, bounded line; links that may be followed | yes |
 | `email_render`, `telegram_render` | Digest as email or Telegram messages, with outside text escaped | yes |
 | `config` | Read the config file and name every problem in it | reads a file |
 | `lock` | One run at a time | a file lock |

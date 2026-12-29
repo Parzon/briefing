@@ -22,23 +22,16 @@ Telegram MarkdownV2 rules followed here (from the Bot API documentation):
 import datetime
 import hashlib
 from dataclasses import dataclass
-from urllib.parse import SplitResult, urlsplit
 
 from briefing.models import Item
+from briefing.text import ELLIPSIS, clean, safe_url, shorten
 
 MAX_MESSAGE = 4096  # UTF-16 code units per message text
 MAX_ENTRIES_PER_MESSAGE = 20  # keeps the keyboard at 60 buttons or fewer
 MAX_CALLBACK_BYTES = 64  # UTF-8 bytes of callback_data
-MAX_URL = 1024  # longer URLs are not linked
 LIMITS = {"title": 200, "source": 40, "tags": 100, "reason": 300}  # characters, after cleaning
 SPECIAL = "\\_*[]()~`>#+-=|{}.!"
-BIDI_CONTROLS = frozenset(chr(c) for c in list(range(0x202A, 0x202F)) + list(range(0x2066, 0x206A)))
-ELLIPSIS = "…"
 BUTTONS = (("up", "\U0001f44d"), ("down", "\U0001f44e"), ("save", "Save"))
-
-
-def _is_control_or_bidi(ch: str) -> bool:
-    return ord(ch) <= 31 or 127 <= ord(ch) <= 159 or ch in BIDI_CONTROLS
 
 
 def _escape_specials(text: str, specials: str) -> str:
@@ -66,71 +59,9 @@ def escape_url(url: str) -> str:
     return _escape_specials(url, ")\\")
 
 
-def clean(text: str) -> str:
-    """Make untrusted text a single tidy line.
-
-    1. Every character for which str.isspace() is true (newline, tab, non-breaking space, ...)
-       becomes a space.
-    2. Remaining control characters (code points 0 to 31 and 127 to 159) and the bidirectional
-       control characters in BIDI_CONTROLS (U+202A to U+202E, U+2066 to U+2069) are removed.
-       Everything else is kept, including the zero-width joiner used inside emoji.
-    3. Runs of spaces become one space and leading and trailing spaces are removed.
-    clean("  Big\\n\\tnews\\x00!\\u202e ") == "Big news!"
-    """
-    chars = []
-    for ch in text:
-        if ch.isspace():
-            chars.append(" ")
-        elif _is_control_or_bidi(ch):
-            continue
-        else:
-            chars.append(ch)
-    return " ".join("".join(chars).split())
-
-
-def shorten(text: str, limit: int) -> str:
-    """Text of at most `limit` characters (code points): unchanged when it fits, otherwise its first
-    limit - 1 characters followed by "…" (U+2026). shorten("abcdef", 4) == "abc…"."""
-    if len(text) <= limit:
-        return text
-    if limit <= 0:
-        return ""
-    return text[: limit - 1] + ELLIPSIS
-
-
 def utf16_len(text: str) -> int:
     """Length in UTF-16 code units, as Telegram counts: utf16_len("a\U0001f680") == 3."""
     return sum(2 if ord(ch) > 0xFFFF else 1 for ch in text)
-
-
-def safe_url(url: str) -> str | None:
-    """The URL to link to, or None when it must not be linked.
-
-    Leading and trailing whitespace is stripped first. The stripped URL is rejected (None) when
-    it is empty; is longer than MAX_URL characters; contains any whitespace character, control
-    character (code points 0 to 31 and 127 to 159) or character in BIDI_CONTROLS; cannot be split
-    by urllib.parse.urlsplit (ValueError); has a scheme other than http or https (compared
-    lower-cased); or has an empty network location (netloc). Otherwise the stripped URL is
-    returned unchanged (no case changes, no normalisation).
-    """
-    stripped = url.strip()
-    if not stripped or len(stripped) > MAX_URL or _has_forbidden_character(stripped):
-        return None
-    parts = _split_url(stripped)
-    if parts is None or parts.scheme.lower() not in ("http", "https") or not parts.netloc:
-        return None
-    return stripped
-
-
-def _has_forbidden_character(text: str) -> bool:
-    return any(ch.isspace() or _is_control_or_bidi(ch) for ch in text)
-
-
-def _split_url(url: str) -> SplitResult | None:
-    try:
-        return urlsplit(url)
-    except ValueError:
-        return None
 
 
 def callback_data(action: str, item: Item) -> str:
