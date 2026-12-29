@@ -11,11 +11,13 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
+from briefing import compare, reader, scorecard
 from briefing import runner as _runner
 from briefing.email_render import render_html, render_text
 from briefing.lock import BusyError, only_one
 from briefing.models import Item
 from briefing.pipeline import build_digest
+from briefing.replies import ask_once
 from briefing.store import Store
 
 
@@ -46,6 +48,19 @@ def _build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--outbox", required=True)
     run_parser.add_argument("--date", required=True, type=_parse_date)
     run_parser.add_argument("--force", action="store_true")
+
+    scorecard_parser = subparsers.add_parser(
+        "scorecard", help="How many picks of a week were wanted, from the votes."
+    )
+    scorecard_parser.add_argument("--db", required=True)
+    scorecard_parser.add_argument("--outbox", required=True)
+    scorecard_parser.add_argument("--date", required=True, type=_parse_date, help="Any day of the week.")
+
+    compare_parser = subparsers.add_parser("compare", help="Model against keywords on labelled entries.")
+    compare_parser.add_argument("--config", required=True)
+    compare_parser.add_argument("--db", required=True)
+    compare_parser.add_argument("--labels", required=True)
+    compare_parser.add_argument("--interests", required=True)
     return parser
 
 
@@ -165,6 +180,48 @@ def _digest_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _scorecard_command(args: argparse.Namespace) -> int:
+    if not Path(args.db).exists():
+        print(f"error: database not found: {args.db}", file=sys.stderr)
+        return 2
+    monday = args.date - timedelta(days=args.date.weekday())
+    days, shown = scorecard.shown_in_week(Path(args.outbox), monday)
+    store = Store(args.db)
+    try:
+        votes = store.vote_counts_by_entry()
+    finally:
+        store.close()
+    print(scorecard.render(scorecard.score_week(monday, days, shown, votes)), end="")
+    return 0
+
+
+def _compare_command(args: argparse.Namespace, model: Callable[[str], str]) -> int:
+    """Ask the model about every labelled entry it has not judged yet, then compare. Cut off, it goes on from there."""
+    config = _runner.load_config(args.config)
+    labels = compare.read_labels(Path(args.labels))
+    topics = config["topics"]
+    store = Store(args.db)
+
+    def ask(item: Item) -> dict[str, int] | None:
+        prompt = reader.build_prompt(item, topics)
+        reply = ask_once(store, item.id or 0, prompt, model, lambda text: reader.parse_reply(text, topics))
+        return None if reply is None else reply["scores"]
+
+    try:
+        text = compare.compare(
+            store.all(),
+            labels,
+            interests_text=Path(args.interests).read_text(encoding="utf-8"),
+            weights=config["weights"],
+            per_source=config["limits"]["per_source"],
+            ask=ask,
+        )
+    finally:
+        store.close()
+    print(text, end="")
+    return 0
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -177,9 +234,10 @@ def main(
     args = parser.parse_args(argv)
     if args.command == "run":
         return _run_command(args, fetchers=fetchers, model=model, sleep=sleep, clock=clock)
-    if args.command != "digest":
-        parser.print_usage(sys.stderr)
-        return 2
+    if args.command == "scorecard":
+        return _scorecard_command(args)
+    if args.command == "compare":
+        return _compare_command(args, model if model is not None else _runner.http_model())
     return _digest_command(args)
 
 

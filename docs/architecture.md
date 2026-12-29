@@ -46,7 +46,8 @@ Arrows point to what a module needs. `models` needs nothing.
 ```mermaid
 flowchart TB
   main["__main__"] --> runner
-  main --> config & web & lock
+  main --> config & web & lock & compare & scorecard
+  compare --> evaluate & interests & rank
   runner --> sources --> collect --> arxiv & hn & rss
   runner --> dedupe & shown & reader & replies & rank & store & reading_list & health & outbox
   outbox --> email_render
@@ -74,6 +75,8 @@ flowchart TB
 | `interests`, `rank`, `pipeline` | Score against the owner's interests, order, cap per source | yes |
 | `feedback`, `votes` | Turn thumbs into topic weights; read Telegram's updates | yes |
 | `evaluate` | Is one ranking better than another? | yes |
+| `compare` | The model's order against plain keywords, on labelled entries | yes |
+| `scorecard` | The share of shown entries that the owner wanted, by week | reads the outbox |
 | `shown` | What earlier digests already showed, read from the outbox | reads files |
 | `reading_list` | What the owner sent from the phone, checked line by line | reads a file |
 | `health` | Has a source gone quiet, judged by its announcement days? | yes |

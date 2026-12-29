@@ -219,6 +219,13 @@ class Store:
         rows = self._conn.execute("SELECT DISTINCT item_id FROM votes ORDER BY item_id ASC").fetchall()
         return {row[0]: self.vote_counts(row[0]) for row in rows}
 
+    def vote_counts_by_entry(self) -> dict[tuple[str, str], dict[str, int]]:
+        """{(source, url): vote_counts(id)} for every item with at least one vote."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT items.id, source, url FROM items JOIN votes ON votes.item_id = items.id"
+        ).fetchall()
+        return {(source, url): self.vote_counts(item_id) for item_id, source, url in rows}
+
     def story_of(self, item_id: int) -> int | None:
         """The id of the story the item belongs to, or None."""
         row = self._conn.execute(
