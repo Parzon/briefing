@@ -1,0 +1,100 @@
+# What people say, and what they want. One request a line: WANT | words. Written before the rules were changed.
+# WANT: today, yesterday, monday, week, missed, rest, help, or the number of an entry of today.
+# The digest of the test has: 1 Memory in the Last Place, 2 NumericBridge, 3 Quiet Rooms, 4 Atlas, 5 Teachers and Tutors.
+today | What are the briefings today?
+today | what is in the news today
+today | What's new?
+today | what is new
+today | any news
+today | news
+today | news please
+today | the briefing
+today | briefing please
+today | give me the briefing
+today | give me my briefings
+today | Give me the digest of today.
+today | okay then give me the digestive today
+today | what's in the digestive
+today | read me the digests
+today | can you read me the headlines
+today | what are the headlines this morning
+today | any updates?
+today | what are today's updates
+today | give me an update
+today | run me through the news
+today | catch me up
+today | keep me updated on the news
+today | keep me posted
+today | bring me up to speed
+today | what's happening
+today | what happened today
+today | what happened in AI since yesterday
+today | what happened over night
+today | what's going on in the world
+today | anything interesting today
+today | anything new this morning
+today | good morning, what do we have today
+today | what did you find for me today
+today | what have you got for me
+today | so tell me what's the latest
+today | the latest news please
+today | I would like to hear the news
+today | I like to start with the news
+today | save me some time and give me the headlines
+today | what is the news about
+today | tell me about today's news
+today | tell me about the briefing
+today | tell me something new
+today | what papers came out today
+today | which papers are there
+today | show me the ten headlines
+today | what are the 10 things today
+today | what did I miss today
+today | brief me
+today | what's the brief things today
+today | what are the breathings today
+today | what are the briefing's today
+today | give me the die jest
+today | what's in the noose today
+today | give me the head lines
+today | was gibt es Neues
+today | hello
+today | tell me
+today | tell me more
+yesterday | what was in the news yesterday
+yesterday | yesterday's briefing
+yesterday | give me the digest of yesterday
+monday | what was the news on Monday
+monday | give me Monday's digest
+week | So what's the news this week?
+week | what are the news of the week
+week | what were the big releases this week
+week | what happened this week
+week | give me the week in review
+week | the best papers of the last seven days
+week | weekly briefing
+week | what was interesting in the last few days
+missed | what did I miss this week
+missed | did I miss anything this week
+missed | what have I missed
+rest | give me the rest
+rest | what else
+rest | the other ones
+rest | go on with the news
+1 | what's the top story
+1 | what is the most important paper today
+1 | which paper should I read first
+1 | what is the biggest news today
+2 | tell me more about the second briefing
+2 | news number two
+3 | what is the third headline
+4 | what is Atlas
+4 | anything about wikipedia in the news
+5 | any news on teachers
+5 | any updates on tutoring
+5 | the last one in the briefing
+help | what can you do
+help | help
+help | what can I ask you
+help | how do you work
+help | what do you know

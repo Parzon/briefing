@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- `briefing agent` simply tells the news: for briefing, digest, "digestive", updates, headlines and whatever fits no other rule. When the wanted day or week is not there, the nearest news is told at once. The help text comes only when somebody asks for it.
+- The news of the week include today; what you missed does not. "Monday's news", "the top story" and "tell me more" are understood.
+- All titles of a day fit into two sentences, which is what a voice says.
 - `briefing agent` gives the whole stored text of an entry with it, as `"material"`, so that a voice can answer questions about it without inventing. It says plainly when only the title is known.
 - An entry is also found by its name, as it was heard ("numeric bridge", "Murtiku Bench").
 - The text that people write with a Hacker News post is stored, also for posts that were stored without it.
