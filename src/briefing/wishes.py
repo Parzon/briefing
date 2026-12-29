@@ -5,12 +5,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from enum import Enum
 
-_ORDINALS = """first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth
-fifteenth sixteenth seventeenth eighteenth nineteenth twentieth"""
-_CARDINALS = """one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen
-seventeen eighteen nineteen twenty"""
-_PLACES = {word: place for place, word in enumerate(_ORDINALS.split(), start=1)}
-_COUNTS = {word: count for count, word in enumerate(_CARDINALS.split(), start=1)}
+from briefing import places
 
 # Words that say nothing about the subject of a question.
 _EMPTY_WORDS = """a about again am an and any anything article articles best biggest bit bookmark boring
@@ -27,6 +22,20 @@ _EMPTY = frozenset(_EMPTY_WORDS.split())
 
 
 LONG_NAME = 8  # letters
+
+
+# What other agents are there for. Looked at only when the words fit no rule for the news and name no entry.
+_FOR_OTHERS = re.compile(
+    r"\b(?:lights?|lamps?|bulbs?|fan|ac|air ?con\w*|heater|thermostat|doors?|curtains?|warmer|cooler|"
+    r"weather|rain\w*|forecast|umbrella|temperature|snow|"
+    r"songs?|music|playlist|volume|"
+    r"timer|alarm|wake me|remind\w*|what time|calendar|meetings?|appointments?|"
+    r"e ?mails?|mails?|messages?|whatsapp|"
+    r"server|gpu|graphics card|disk|reboot|restart|backup|queues?|"
+    r"\d+ (?:times|plus|minus|divided)|how much is|percent of|"
+    r"jokes?|translate|airport|recipe|shopping|order (?:some|me|a)|book a|note down|directions|"
+    r"capital of|how (?:warm|cold|hot) is|(?:turn|switch) (?:it|that|them|everything)? ?(?:on|off))\b|^call \w+|^good ?night$"
+)
 
 
 class Kind(Enum):
@@ -78,8 +87,8 @@ _RULES: tuple[tuple[Kind, str], ...] = (
     ),
     (
         Kind.MORE,
-        r"\bmore\b|\bdetails?\b|\bexplain\b|\babout\b|\bmean(?:s|ing)?\b|"
-        r"\b(?:news|new|anything|something) (?:on|regarding)\b",
+        r"\bmore\b(?! than\b)|\bdetails?\b|\bexplain\b|\babout\b|\bmean(?:s|ing)?\b|"
+        r"\b(?:news|new|anything|something) (?:on|regarding)\b(?! the radar\b)",
     ),
     (Kind.NEWS, r"\bnews\b|\bwhats? (?:is )?new\b|\bpapers\b"),
 )
@@ -134,6 +143,13 @@ def sounds_like(text: str, name: str) -> float:
     return max((SequenceMatcher(None, letters, part, autojunk=False).ratio() for part in parts), default=0.0)
 
 
+def is_for_others(text: str) -> bool:
+    """Whether the words are plainly about something else than the news, such as the lights or the calendar. With a word
+    for the news in them they are not: "read me the briefing before my meeting"."""
+    plain = _NEWS_NAMES.sub("news", " ".join(plain_words(text)))
+    return " news " not in f" {plain} " and _FOR_OTHERS.search(plain) is not None
+
+
 def asked_question(request: str) -> str | None:
     """The owner's question inside a request that the orchestrator's code makes when its talk does not hold the answer:
     `Everything about this, for a question: "How does it work?"`. None for any other request."""
@@ -145,7 +161,7 @@ def understand(text: str) -> Wish:
     """What the words ask for. The first rule that fits wins; a number alone asks for more about that entry."""
     plain = _NEWS_NAMES.sub("news", " ".join(plain_words(text)))
     words = plain.split()
-    place = _place(words)
+    place = places.place(words)
     kind = next((kind for kind, pattern in _RULES if re.search(pattern, plain)), Kind.UNKNOWN)
     if place is None and kind in (Kind.UNKNOWN, Kind.NEWS) and _TOP.search(plain):
         place = 1
@@ -163,9 +179,7 @@ def _subject(plain: str, refers_back: bool) -> tuple[str, ...]:
     """The words that may name an entry: those after "about", when it is there, so "how about some news" has none. With
     "about it" the subject can stand before."""
     after = plain.rpartition(" about")[2] if re.search(r" about\b", plain) and not refers_back else plain
-    return tuple(
-        word for word in after.split() if word not in _EMPTY and word not in _PLACES and not word.isdigit()
-    )
+    return tuple(word for word in after.split() if word not in _EMPTY and not places.is_number_word(word))
 
 
 def _this_of_a_time(plain: str) -> set[str]:
@@ -176,24 +190,3 @@ def _this_of_a_time(plain: str) -> set[str]:
 def _is_about_the_news(kind: Kind, plain: str, day: str) -> bool:
     """Whether a request for one entry names none, but the news or a day: "tell me about today's news"."""
     return kind in (Kind.MORE, *VOTES) and (day != "" or re.search(r"\bnews\b", plain) is not None)
-
-
-def _place(words: list[str]) -> int | None:
-    for position, word in enumerate(words):
-        if word in _PLACES:
-            return _PLACES[word]
-        digits = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?", word)
-        before = words[position - 1] if position else ""
-        after = words[position + 1] if position + 1 < len(words) else ""
-        if digits and digits.group(1) == word and before == "the" and after.endswith("s"):
-            continue  # "the 10 headlines" counts them
-        if digits and (
-            word != digits.group(1) or before in ("number", "item", "the", "entry") or len(words) <= 2
-        ):
-            return int(digits.group(1))
-        # "one" and "two" are only places after such a word: "that one" and "two things" are not
-        if word in _COUNTS and before in ("number", "item", "entry"):
-            return _COUNTS[word]
-    if re.search(r"\blast (?:one|item|entry|story|paper)\b", " ".join(words)):
-        return -1
-    return None

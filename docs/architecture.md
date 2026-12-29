@@ -57,6 +57,8 @@ flowchart TB
   main["__main__"] --> runner
   main --> agent --> finding & telling & library
   finding --> library --> wishes & shown
+  wishes --> places
+  edition --> gist --> story
   telling --> library & material & ear & store
   main --> picking --> pick & paper_pages & replies & store
   main --> edition --> spoken & voice & store & outbox
@@ -120,6 +122,8 @@ flowchart TB
 | `finding` | Which entry is meant: by name as heard, by words, by what was said last | yes |
 | `telling` | What the agent says: a day, a week, one entry, a vote | votes through `store` |
 | `material` | The stored text of one entry with its source, for the orchestrator's model | yes |
+| `places` | Which place in the list is meant, as a recogniser writes small numbers | yes |
+| `gist` | A few spoken words on what an entry is, asked for and checked | takes the model |
 | `wishes` | What the spoken words ask for, by plain rules | yes |
 | `runner` | One day from config to outbox | takes fetchers, model, clock |
 | `__main__` | Command line | no |

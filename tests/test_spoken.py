@@ -423,6 +423,31 @@ def test_a_third_run_does_nothing(tmp_path, voice):
     assert {path.name: path.stat().st_mtime_ns for path in edition.folder.iterdir()} == before
 
 
+def test_the_few_words_are_made_once_and_stored(tmp_path, voice, capsys):
+    edition = Edition(tmp_path, [voice()])
+    asked = []
+    others = edition.model
+
+    def model(prompt):
+        if '"words"' not in prompt:
+            return others(prompt)
+        asked.append(prompt)
+        return json.dumps({"words": "a memory for agents", "evidence": "A small memory of earlier repairs"})
+
+    edition.model = model
+    assert edition.run() == EXIT_OK
+    assert (
+        json.loads((edition.folder / "gists.json").read_text())
+        == {
+            "https://arxiv.org/abs/2701.00001": "a memory for agents"  # those of the blog post were refused every time
+        }
+    )
+    assert "a few words on 1 of 2 entries" in capsys.readouterr().out
+    count = len(asked)
+    edition.run()
+    assert len(asked) == count
+
+
 def test_the_voice_gets_no_graphics_card(tmp_path, voice, monkeypatch, capsys):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
     edition = Edition(
