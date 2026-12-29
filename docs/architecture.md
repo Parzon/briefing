@@ -62,9 +62,10 @@ flowchart TB
   main --> config & web & lock & compare & scorecard
   compare --> evaluate & interests & rank
   runner --> sources --> collect --> arxiv & hn & rss & hf & openalex
-  runner --> dedupe & shown & reader & replies & rank & store & reading_list & health & outbox
+  runner --> dedupe & shown & reader & replies & preselect & rank & store & reading_list & health & outbox
   outbox --> email_render
   sources --> ratelimit & store
+  preselect & config --> interests
   pipeline --> rank & reader
   stories --> cluster
   store --> schema
@@ -79,6 +80,7 @@ flowchart TB
 | `ratelimit` | Keep the agreed pause between requests, also between two processes | takes a clock and the store |
 | `collect` | Fetch from one source, store what is new | takes a fetcher |
 | `sources` | Ask every source, each once a day, and keep what became of it | takes fetchers |
+| `preselect` | Which entries the model is asked about when there are too many | yes |
 | `replies` | Ask the model each question once | takes the model and the store |
 | `dedupe` | Join the same thing seen in two places | yes |
 | `cluster`, `stories` | Near-identical titles; stories that run over days | yes; `stories` writes through `store` |

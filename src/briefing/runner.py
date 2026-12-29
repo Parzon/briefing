@@ -41,11 +41,13 @@ from typing import Any
 
 from briefing import dedupe, email_render, health, rank, reader, reading_list
 from briefing.config import ConfigError, limits_with_defaults, load_config, validate_config
+from briefing.interests import parse_interests
 from briefing.models import Item
 from briefing.outbox import Digest, write_day
+from briefing.preselect import worth_asking
 from briefing.ratelimit import SharedRateLimiter
 from briefing.reading_list import ReadingEntry
-from briefing.replies import Model, ask_once, name_of
+from briefing.replies import Model, ask_once, name_of, prompt_hash
 from briefing.shown import shown_reading_ids, shown_urls
 from briefing.sources import CollectionResult, collect_all
 from briefing.store import Store
@@ -137,6 +139,22 @@ def _score_items(store: Store, items: list[Item], topics: list[str], model: Mode
     return scoring
 
 
+def _preselect(config: dict[str, Any], store: Store, items: list[Item], model: Model) -> list[Item]:
+    """The items that the model is asked about. A keyword file that cannot be used stops the run: silently judging by
+    nothing would hide entries."""
+    if "scoring" not in config:
+        return items
+    path = config["scoring"].get("interests")
+    text = Path(path).expanduser().read_text(encoding="utf-8") if path else ""
+    name = name_of(model)
+
+    def is_answered(item: Item) -> bool:
+        key = prompt_hash(reader.build_prompt(item, config["topics"]))
+        return store.reply(item.id or 0, key, name) is not None
+
+    return worth_asking(items, config["scoring"]["questions"], is_answered, parse_interests(text))
+
+
 def _ranked_entries(
     candidates: list[_ScoredCandidate], weights: dict[str, Any], limits: dict[str, int]
 ) -> list[dict[str, Any]]:
@@ -193,7 +211,7 @@ def _read_reading_list(config: dict[str, Any], outbox: Path, day: date) -> _Read
     return _Reading(reading_list.not_shown(found, shown_reading_ids(outbox, day)), problems)
 
 
-def _notes(config: dict[str, Any], day: date, store: Store, scoring: _Scoring) -> list[str]:
+def _notes(config: dict[str, Any], day: date, store: Store, scoring: _Scoring, not_asked: int) -> list[str]:
     notes = []
     for source in config["sources"]:
         history = store.collections_until(day, source["name"], health.HISTORY_DAYS)
@@ -205,6 +223,8 @@ def _notes(config: dict[str, Any], day: date, store: Store, scoring: _Scoring) -
         notes.append(
             f"The model did not answer about {scoring.unanswered} of {total} entries. The next run asks again."
         )
+    if not_asked:
+        notes.append(f"{not_asked} entries with the fewest of your keywords were not judged.")
     return notes
 
 
@@ -308,6 +328,8 @@ def run(
        reading list. When the config names a "reading_list", its entries that no other digest has shown
        come first in this one. A missing file is an empty list; one that cannot be read, or has lines
        that cannot be understood, is a problem "reading list: ...", and the digest is still written.
+       With "scoring" in the config, only its number of new questions is asked (briefing.preselect);
+       items that are left out are named in a note and in no count.
     5. For each remaining item, in that order, call model(briefing.reader.build_prompt(item, topics))
        and check the reply with briefing.reader.parse_reply(reply, topics). The item is SCORED
        when the reply is accepted, and unscored when it is rejected or the model raised any
@@ -360,13 +382,14 @@ def run(
         }
         items = _day_items(store, day, limits, known_urls)
         reader_model = Model(model, model_name or _unnamed)
-        scoring = _score_items(store, items, config["topics"], reader_model)
+        asked = _preselect(config, store, items, reader_model)
+        scoring = _score_items(store, asked, config["topics"], reader_model)
         entries = _ranked_entries(scoring.candidates, config["weights"], limits)
         digest = Digest(
             day=day,
             entries=entries,
             reading=reading.entries or [],
-            notes=_notes(config, day, store, scoring),
+            notes=_notes(config, day, store, scoring, len(items) - len(asked)),
             meta=_build_meta(day, entries, collection, reading, scoring)
             | ({"model": name_of(reader_model)} if model_name is not None else {}),
         )

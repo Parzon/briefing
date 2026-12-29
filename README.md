@@ -35,8 +35,10 @@ A config file looks like this. The scoring model is any OpenAI-style server on `
  "speech": {"command": ["~/.local/bin/cpu-voice", "speak"]}}
 ```
 
-The last two are optional.
+The last two are optional. [docs/config.example.json](docs/config.example.json) shows every kind of source and setting.
 
+- **Sources:** `arxiv` (categories), `hn` (a Hacker News search), `rss` (feeds), `hf` (the daily papers of Hugging Face, with votes) and `openalex` (the most cited papers of the year, once a month).
+- **`"scoring": {"questions": 150, "interests": "~/interests.md"}`** limits how many new entries the model judges in one run. The keywords in that file decide which go first.
 - **Reading list:** a file with one JSON object per line, `{"id", "added", "url", "text"}`, written by another program. Its entries come first in the next digest, each once.
 - **Speech:** a program that is called with `--out FILE.wav` and gets the text on standard input, such as [cpu-voice](https://github.com/Parzon/cpu-voice). The day's folder then also has `spoken.txt` and `spoken.wav`. The digest is on the disk before the voice starts, so a voice that fails costs only the sound; running the day again tries it again.
 
@@ -47,6 +49,7 @@ A run that was cut off is started again with the same command and goes on where 
 | Command | What it does |
 |---|---|
 | `briefing agent --db DB --outbox DIR` | Answers one request in words, as JSON on standard input: "what is in the news", "more about the third one", "keep that one", "what did I miss this week". [docs/agent.toml](docs/agent.toml) is the entry for a voice orchestrator |
+| `briefing pick --db DB --date DAY [--json FILE] [--covered PATH]` | Five papers of the last seven days that suit a film or a post, scored by votes, code, licence, what they need to run and whether there is something to see. Needs a source of type `hf` |
 | `briefing scorecard --db DB --outbox DIR --date DAY` | How many picks of that week were wanted, from the votes |
 | `briefing compare --config C --db DB --labels L --interests I` | The model's order against plain keywords, on entries you labelled |
 

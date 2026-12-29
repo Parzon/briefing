@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- `briefing pick`: five papers of the week that suit a film or a post, with the reasons, and all fields as JSON.
+- New sources: the daily papers of Hugging Face with their votes, and once a month the most cited papers of the year.
+- arXiv is asked at most every ten seconds, and less often when it says that it gets too many requests.
+- A limit on the questions to the model per run (`"scoring"` in the config); your keywords decide what goes first.
 - What you saved on the phone comes first in the next digest, each entry once (`"reading_list"` in the config).
 - A spoken edition of about five minutes (`"speech"` in the config). Numbers and names that are not in the entry are refused.
 - `briefing agent`: ask for the news by voice, for more about one entry, keep or reject it, or hear what you missed.

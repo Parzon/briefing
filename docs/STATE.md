@@ -1,5 +1,5 @@
-# State of feat/phase-2, 29 December 2026 (remove before the merge)
+# State, 29 December 2026 (remove before the last merge)
 
-- Works, with tests: score cache per model, size limit, shared rate limit, once per day, source health, scorecard, reading list, spoken edition (heard for real with cpu-voice), `briefing agent`, `briefing compare`.
-- Labels and protocol are committed; the keyword order is measured. The model's scores of the 134 labelled entries are being made: `~/local-ai/private/briefing-eval/`, unit `briefing-eval`, again after a cut with `systemd-run --user --unit=briefing-eval ~/local-ai/private/briefing-eval/job.sh`.
-- Next: `python3 explore.py` there, then the numbers into `docs/evaluation/result-2026-12-29.md` and the README; one whole run with the real model on a copy.
+- Branch feat/papers stands on feat/phase-2; neither is merged. Everything named in CHANGELOG.md works and is tested.
+- Running, one after the other, resumable, in `~/local-ai/private/briefing-eval/`: unit `briefing-eval` (job.sh: scores of the 134 labelled entries, then 20 spoken wordings), then unit `briefing-pick` (after.sh: the picks of the week, into pick.log and picks.json).
+- Next: `python3 explore.py` there; results into docs/evaluation and README; one whole run with the real model on a copy; merge both without a push.

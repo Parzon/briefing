@@ -11,6 +11,9 @@ A config file is a JSON object like this one:
      "reading_list": "~/home-inbox/reading-list.jsonl",
      "speech": {"command": ["cpu-voice", "speak"]}}
 
+"scoring": {"questions": 150, "interests": "~/apps/briefing/config/interests.md"} limits how many entries the model
+is asked about in one run; the most promising by the keywords of that file go first (briefing/preselect.py).
+
 Without "reading_list" there is no such section, and without "speech" there is no spoken edition.
 """
 
@@ -19,9 +22,12 @@ import math
 from pathlib import Path
 from typing import Any, TypeGuard
 
+from briefing.interests import InterestsError, parse_interests
+
 SOURCE_TYPES = ("arxiv", "hn", "rss", "hf", "openalex")
 LIMITS = {"items": (10, 1, 100), "per_source": (3, 1, 100), "days": (1, 1, 30)}  # default, lowest, highest
-TOP_LEVEL_KEYS = ("sources", "topics", "weights", "limits", "reading_list", "speech")
+MOST_QUESTIONS = 5000
+TOP_LEVEL_KEYS = ("sources", "topics", "weights", "limits", "reading_list", "speech", "scoring")
 ARXIV_MAX_RESULTS = (50, 1, 2000)  # default, lowest, highest
 
 
@@ -223,6 +229,26 @@ def _validate_reading_list(data: dict[str, Any]) -> list[str]:
     return []
 
 
+def _validate_scoring(data: dict[str, Any]) -> list[str]:
+    if "scoring" not in data:
+        return []
+    scoring = data["scoring"]
+    if not isinstance(scoring, dict):
+        return ["scoring: must be an object"]
+    problems = []
+    questions, interests = scoring.get("questions"), scoring.get("interests")
+    if not _is_integer(questions) or not 1 <= questions <= MOST_QUESTIONS:
+        problems.append(f"scoring.questions: must be an integer from 1 to {MOST_QUESTIONS}")
+    if interests is not None and (
+        not _is_non_empty_string(interests) or not interests.startswith(("/", "~/"))
+    ):
+        problems.append('scoring.interests: must be a path that starts with "/" or "~/"')
+    problems.extend(
+        f"scoring.{key}: unknown key" for key in sorted(scoring) if key not in ("questions", "interests")
+    )
+    return problems
+
+
 def _validate_speech(data: dict[str, Any]) -> list[str]:
     if "speech" not in data:
         return []
@@ -290,7 +316,11 @@ def validate_config(data: object) -> list[str]:
     6. "speech" (optional). Not a dict: "speech: must be an object". Otherwise "command" is required:
        "speech.command: must be a non-empty list of strings"; then every other key, in alphabetical
        order: "speech.<key>: unknown key".
-    7. Every top-level key other than those in TOP_LEVEL_KEYS, in alphabetical order: "<key>: unknown key".
+    7. "scoring" (optional). Not a dict: "scoring: must be an object". Otherwise "questions" is required:
+       "scoring.questions: must be an integer from 1 to 5000"; "interests" is optional:
+       'scoring.interests: must be a path that starts with "/" or "~/"'; then every other key, in
+       alphabetical order: "scoring.<key>: unknown key".
+    8. Every top-level key other than those in TOP_LEVEL_KEYS, in alphabetical order: "<key>: unknown key".
     """
     if not isinstance(data, dict):
         return ["config: must be an object"]
@@ -303,6 +333,7 @@ def validate_config(data: object) -> list[str]:
     problems.extend(_validate_limits(data))
     problems.extend(_validate_reading_list(data))
     problems.extend(_validate_speech(data))
+    problems.extend(_validate_scoring(data))
     problems.extend(_validate_top_level_keys(data))
     return problems
 
@@ -352,7 +383,8 @@ def load_config(path: str | Path) -> dict[str, Any]:
     The bytes are decoded as UTF-8 and parsed with json.loads (default settings, so NaN and
     Infinity are accepted here and then rejected by validate_config as weights). Bytes that are
     not UTF-8, or text json.loads cannot parse, raise ConfigError(["config: not valid JSON"]).
-    Otherwise, when validate_config gives problems, raise ConfigError(problems).
+    Otherwise, when validate_config gives problems, raise ConfigError(problems). A keyword file that
+    is named in "scoring" and cannot be read or understood is a problem as well.
 
     The returned dict equals the file's data, except that "limits" always holds all three keys
     (missing keys, or a missing "limits", take the defaults from LIMITS) and every arxiv source
@@ -362,4 +394,17 @@ def load_config(path: str | Path) -> dict[str, Any]:
     problems = validate_config(data)
     if problems:
         raise ConfigError(problems)
+    _check_keyword_file(data)
     return _with_config_defaults(data)
+
+
+def _check_keyword_file(data: dict[str, Any]) -> None:
+    path = data.get("scoring", {}).get("interests")
+    if path is None:
+        return
+    try:
+        parse_interests(Path(path).expanduser().read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as error:
+        raise ConfigError([f"scoring.interests: cannot be read: {type(error).__name__}"]) from error
+    except InterestsError as error:
+        raise ConfigError([f"scoring.interests: {error}"]) from error
