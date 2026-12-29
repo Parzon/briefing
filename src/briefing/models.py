@@ -42,3 +42,14 @@ class PaperFacts:
     code_stars: int = 0
     page_url: str = ""
     media_url: str = ""  # a picture or film that the authors sent along
+
+
+@dataclass(frozen=True)
+class PaperPages:
+    """What stands on the pages of a paper and of its code. Texts are "" when nothing was found."""
+
+    arxiv_id: str
+    read_on: date
+    licence_url: str = ""  # of the paper, as arXiv links it
+    code_licence: str = ""  # a short name such as "MIT"
+    readme: str = ""

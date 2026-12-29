@@ -11,14 +11,17 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
-from briefing import agent, compare, reader, scorecard
+from briefing import agent, compare, pick, picking, reader, scorecard
 from briefing import runner as _runner
+from briefing.collect import fetch_politely
 from briefing.edition import make_edition
 from briefing.email_render import render_html, render_text
 from briefing.lock import BusyError, only_one
 from briefing.models import Item
+from briefing.outbox import add_file
 from briefing.pipeline import build_digest
-from briefing.replies import Model, ask_once
+from briefing.ratelimit import SharedRateLimiter
+from briefing.replies import Model, ask_once, name_of
 from briefing.store import Store
 from briefing.web import ModelServer
 
@@ -63,6 +66,17 @@ def _build_parser() -> argparse.ArgumentParser:
     compare_parser.add_argument("--db", required=True)
     compare_parser.add_argument("--labels", required=True)
     compare_parser.add_argument("--interests", required=True)
+
+    pick_parser = subparsers.add_parser("pick", help="The papers of the week that suit a film or a post.")
+    pick_parser.add_argument("--db", required=True)
+    pick_parser.add_argument("--date", required=True, type=_parse_date)
+    pick_parser.add_argument("--json", help="Write the picks with all fields to this file.")
+    pick_parser.add_argument(
+        "--covered",
+        action="append",
+        default=[],
+        help="A file or folder that names papers already used. Repeatable.",
+    )
 
     agent_parser = subparsers.add_parser(
         "agent", help="Answer one request of the orchestrator from standard input."
@@ -254,6 +268,41 @@ def _compare_command(args: argparse.Namespace, model: Model) -> int:
     return 0
 
 
+def _pick_command(
+    args: argparse.Namespace,
+    fetch: Callable[[str], str],
+    model: Model,
+    sleep: Callable[[float], None],
+    clock: Callable[[], float],
+) -> int:
+    if not Path(args.db).exists():
+        print(f"error: database not found: {args.db}", file=sys.stderr)
+        return 2
+    paths = [Path(path).expanduser() for path in args.covered]
+    if absent := [str(path) for path in paths if not path.exists()]:
+        print(f"error: not found: {', '.join(absent)}", file=sys.stderr)
+        return 2
+    store = Store(args.db)
+    try:
+        limiter = SharedRateLimiter(store, "arxiv", _runner.ARXIV_INTERVAL, clock=clock, sleep=sleep)
+        picks, problems = picking.choose(
+            store,
+            args.date,
+            picking.covered_ids(paths),
+            fetch_arxiv=lambda url: fetch_politely(url, fetch, limiter, sleep),
+            fetch=fetch,
+            model=model,
+        )
+    finally:
+        store.close()
+    if args.json:
+        add_file(Path(args.json), pick.as_json(picks, args.date.isoformat(), name_of(model)))
+    print(pick.as_text(picks), end="")
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return _runner.EXIT_PARTIAL if problems else 0
+
+
 def _agent_command(args: argparse.Namespace) -> int:
     today = args.date if args.date is not None else datetime.now().astimezone().date()
     store = Store(args.db) if Path(args.db).exists() else None
@@ -283,6 +332,9 @@ def main(
         return _run_command(args, fetchers=fetchers, model=model, sleep=sleep, clock=clock)
     if args.command == "scorecard":
         return _scorecard_command(args)
+    if args.command == "pick":
+        needs = _resolve_run_dependencies(fetchers, model, sleep, clock)
+        return _pick_command(args, needs.fetchers["text"], needs.model, needs.sleep, needs.clock)
     if args.command == "agent":
         return _agent_command(args)
     if args.command == "compare":

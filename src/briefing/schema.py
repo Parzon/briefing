@@ -94,6 +94,18 @@ def _papers(connection: sqlite3.Connection) -> None:
         )
         """
     )
+    # What stands on the pages of a paper and of its code, read once a week at most.
+    connection.execute(
+        """
+        CREATE TABLE paper_pages (
+            arxiv_id TEXT PRIMARY KEY,
+            read_on TEXT NOT NULL,
+            licence_url TEXT NOT NULL,
+            code_licence TEXT NOT NULL,
+            readme TEXT NOT NULL
+        )
+        """
+    )
 
 
 STEPS: tuple[Callable[[sqlite3.Connection], None], ...] = (_december_2026, _once_per_day, _papers)

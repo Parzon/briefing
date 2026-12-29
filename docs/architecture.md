@@ -56,6 +56,7 @@ Arrows point to what a module needs. `models` needs nothing.
 flowchart TB
   main["__main__"] --> runner
   main --> agent --> wishes & shown & spoken & store
+  main --> picking --> pick & paper_pages & replies & store
   main --> edition --> spoken & voice & store & outbox
   spoken --> facts & reader
   main --> config & web & lock & compare & scorecard
@@ -104,6 +105,9 @@ flowchart TB
 | `config` | Read the config file and name every problem in it | reads a file |
 | `lock` | One run at a time | a file lock |
 | `web` | The only module that opens a connection: sources and the model | no |
+| `pick` | The score of a paper for a film or post, taken apart, and why | yes |
+| `picking` | Gather the week's papers, look closer at the best, choose five | takes fetchers, the model and the store |
+| `paper_pages` | Licence of a paper, README and licence of its code | takes fetchers |
 | `agent` | Answer the orchestrator's questions about the digests, and vote | reads the outbox, votes through `store` |
 | `wishes` | What the spoken words ask for, by plain rules | yes |
 | `runner` | One day from config to outbox | takes fetchers, model, clock |

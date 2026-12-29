@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime, timedelta
 
 from briefing import schema
-from briefing.models import Collection, Item, PaperFacts
+from briefing.models import Collection, Item, PaperFacts, PaperPages
 from briefing.votes import ACTIONS, Vote
 
 
@@ -390,6 +390,23 @@ class Store:
             "SELECT arxiv_id, listed_on, votes, code_url, code_stars, page_url, media_url FROM papers"
         ).fetchall()
         return {row[0]: PaperFacts(row[0], date.fromisoformat(row[1]), *row[2:]) for row in rows}
+
+    def keep_pages(self, pages: PaperPages) -> None:
+        """Store what stands on the pages of a paper, in place of what was read before."""
+        self._conn.execute(
+            "INSERT OR REPLACE INTO paper_pages (arxiv_id, read_on, licence_url, code_licence, readme)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (pages.arxiv_id, pages.read_on.isoformat(), pages.licence_url, pages.code_licence, pages.readme),
+        )
+        self._conn.commit()
+
+    def pages(self, arxiv_id: str) -> PaperPages | None:
+        """What was read last on the pages of a paper, or None."""
+        row = self._conn.execute(
+            "SELECT read_on, licence_url, code_licence, readme FROM paper_pages WHERE arxiv_id = ?",
+            (arxiv_id,),
+        ).fetchone()
+        return PaperPages(arxiv_id, date.fromisoformat(row[0]), *row[1:]) if row is not None else None
 
     def take_slot(self, service: str, now: float, interval_seconds: float) -> float:
         """Give out the next free moment for a request to `service`, at least `interval_seconds` after the last one,

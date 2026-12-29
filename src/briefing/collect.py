@@ -40,12 +40,13 @@ def collect_arxiv(
     When arXiv says that it gets too many requests, wait for what it asks for, or for the next of
     BACK_OFF_SECONDS if that is longer, and ask again. After the last of them the error is raised."""
     url = arxiv.query_url(categories, max_results)
-    return _add_new(store, arxiv.parse_feed(_fetch_politely(url, fetch_text, limiter, sleep)))
+    return _add_new(store, arxiv.parse_feed(fetch_politely(url, fetch_text, limiter, sleep)))
 
 
-def _fetch_politely(
+def fetch_politely(
     url: str, fetch_text: Callable[[str], str], limiter: Limiter, sleep: Callable[[float], None]
 ) -> str:
+    """The text at `url`, waiting longer each time the server says that it gets too many requests."""
     for pause in BACK_OFF_SECONDS:
         limiter.wait()
         try:
