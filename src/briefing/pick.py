@@ -87,6 +87,19 @@ def score(candidate: Candidate) -> Pick:
     return Pick(candidate, {name: round(share * POINTS[name], 1) for name, share in parts.items()})
 
 
+def most_possible(candidate: Candidate) -> float:
+    """The highest score that the candidate can still get when what is not known yet turns out well."""
+    points = score(candidate).score
+    has_code = bool(candidate.facts.code_url)
+    if candidate.pages is None:
+        points += POINTS["licence"]
+        if has_code and not _has_film(candidate):
+            points += POINTS["moves"] / 2  # the README may show one
+    if candidate.reading is None and has_code and (candidate.pages is None or candidate.pages.readme):
+        points += POINTS["runs here"]
+    return round(points, 1)
+
+
 def _share(count: int, enough: int) -> float:
     """From 0 to 1, each doubling worth the same: from 10 to 20 votes counts as much as from 100 to 200."""
     return min(math.log2(1 + count) / math.log2(1 + enough), 1.0)
@@ -94,13 +107,16 @@ def _share(count: int, enough: int) -> float:
 
 def _moves(candidate: Candidate) -> float:
     """Half for a film of the authors, half for a subject that can be seen."""
-    has_film = _FILM.search(candidate.facts.media_url) or (
-        candidate.pages is not None
-        and _FILM.search(" ".join(re.findall(r"https?://[^\s)\"'>]+", candidate.pages.readme)))
-    )
     words = set(re.findall(r"[a-z]+", f"{candidate.item.title} {candidate.item.summary}".lower()))
     visible = min(len(words & _VISIBLE_WORDS) / ENOUGH_VISIBLE_WORDS, 1.0)
-    return 0.5 * bool(has_film) + 0.5 * visible
+    return 0.5 * _has_film(candidate) + 0.5 * visible
+
+
+def _has_film(candidate: Candidate) -> bool:
+    links = [candidate.facts.media_url]
+    if candidate.pages is not None:
+        links.extend(re.findall(r"[^\s()\"'<>]+", candidate.pages.readme))
+    return any(_FILM.search(link) for link in links)
 
 
 def best(candidates: Sequence[Candidate], count: int) -> list[Pick]:

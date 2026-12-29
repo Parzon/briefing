@@ -10,12 +10,11 @@ from pathlib import Path
 from briefing.dedupe import arxiv_id
 from briefing.models import Item, PaperFacts, PaperPages
 from briefing.paper_pages import read_pages
-from briefing.pick import Candidate, Pick, Reading, best, build_prompt, check_reading
+from briefing.pick import Candidate, Pick, Reading, best, build_prompt, check_reading, most_possible
 from briefing.replies import Model, ask_once
 from briefing.store import Store
 
 DAYS = 7
-CLOSER_LOOK = 25  # how many papers get their pages fetched and their README read
 PICKS = 5
 _REPOSITORY = re.compile(r"https://github\.com/[\w.-]+/[\w-]+(?:\.[\w-]+)*")
 _TEXT_FILES = (".json", ".jsonl", ".yaml", ".yml", ".md", ".txt", ".toml")
@@ -32,28 +31,31 @@ def choose(
 ) -> tuple[list[Pick], list[str]]:
     """The best PICKS papers of the DAYS days before `day` and `day` itself, and what went wrong on the way.
 
-    Cut off and started again it goes on: pages are kept for DAYS days, and answers of the model for good.
+    Pages and README are only read for a paper that could still be among the best with them. Papers are taken in the
+    order of what they can reach, so the first one that cannot get there ends the search. Cut off and started again it
+    goes on: pages are kept for DAYS days, and answers of the model for good.
     """
     problems: list[str] = []
-    looked_at = []
-    for pick in best(_candidates(store, day, covered), CLOSER_LOOK):
-        candidate, name = pick.candidate, pick.candidate.facts.arxiv_id
+    looked_at: list[Candidate] = []
+    for candidate in sorted(_candidates(store, day, covered), key=most_possible, reverse=True):
+        if most_possible(candidate) < _score_to_beat(looked_at):
+            break
+        name = candidate.facts.arxiv_id
         try:
-            pages = _pages(store, candidate.facts, day, fetch_arxiv, fetch)
-        except (OSError, ValueError) as error:
-            problems.append(f"{name}: pages not read: {type(error).__name__}")
-            looked_at.append(candidate)
-            continue
-        candidate = replace(candidate, pages=pages)
-        if pages.readme:
-            try:
-                candidate = replace(candidate, reading=_read_readme(store, candidate.item, pages, model))
-            except sqlite3.Error:
-                raise  # the database failing is not the model failing
-            except Exception as error:  # noqa: BLE001 - without the model the other facts still make a choice
-                problems.append(f"{name}: the model did not answer: {type(error).__name__}")
+            candidate = replace(candidate, pages=_pages(store, candidate.facts, day, fetch_arxiv, fetch))
+            if most_possible(candidate) >= _score_to_beat(looked_at):
+                candidate = replace(candidate, reading=_read_readme(store, candidate, model))
+        except sqlite3.Error:
+            raise  # the database failing is not a paper failing
+        except Exception as error:  # noqa: BLE001 - one paper that cannot be looked at must not stop the others
+            problems.append(f"{name}: not looked at in full: {type(error).__name__}")
         looked_at.append(candidate)
     return best(looked_at, PICKS), problems
+
+
+def _score_to_beat(looked_at: list[Candidate]) -> float:
+    picks = best(looked_at, PICKS)
+    return picks[-1].score if len(picks) == PICKS else 0.0
 
 
 def _candidates(store: Store, day: date, covered: set[str]) -> list[Candidate]:
@@ -90,7 +92,10 @@ def _pages(
     return pages
 
 
-def _read_readme(store: Store, item: Item, pages: PaperPages, model: Model) -> Reading | None:
+def _read_readme(store: Store, candidate: Candidate, model: Model) -> Reading | None:
+    item, pages = candidate.item, candidate.pages
+    if pages is None or not pages.readme:
+        return None
     return ask_once(
         store, item.id or 0, build_prompt(item, pages), model, lambda reply: check_reading(reply, item, pages)
     )
