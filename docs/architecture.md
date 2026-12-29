@@ -133,7 +133,14 @@ flowchart TB
 
 `--force` collects and writes the day again. It does not ask the same model the same question again.
 
-**One item through the voice.** `spoken.build_prompt` asks for two or three sentences. `spoken.check_wording` refuses links, symbols and wrong lengths, and `facts.unknown_facts` refuses every number and every name that is not in the entry. After a refusal the entry is announced with its title and, if it passes the same check, the summary of the digest. Entries with almost no text of their own never go to the model.
+**Three told, the rest named.** The first three entries of the digest with enough text are told in 60 to 80 words, the others get one sentence of at most 15. The model answers in parts, so that code can look at each:
+
+| Part | What code checks |
+|---|---|
+| what, surprising, why | `ear`: at most 20 words a sentence, nothing that only works in print. At most one number, and a round one. `facts`: no number or name that the entry does not have; rounding needs a word such as "about". No more than six words in a row from the source |
+| evidence | copied letter by letter from the entry, with the number of the surprise in it |
+
+A refused answer goes back with the reasons, three rounds at most (`story.tell`); then the next entry of the digest is told instead. The bridge between two stories needs one word that stands in both, other than "agents" or "models", and most days have none. Without a model, every entry is still named by code.
 
 **Five papers out of three hundred.** `pick.score` gives up to 100 points: votes 10, stars 10, code 15, licence 20, runs here 25, something to see 20. Licence and README cost a slow request and a question to the model, so `picking.choose` always takes the paper that can still reach most (`pick.most_possible`) and learns one thing more about it. A paper without open questions on top is the next pick, because no other can pass it.
 
