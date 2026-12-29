@@ -119,13 +119,6 @@ def _has_film(candidate: Candidate) -> bool:
     return any(_FILM.search(link) for link in links)
 
 
-def best(candidates: Sequence[Candidate], count: int) -> list[Pick]:
-    """The best `count` by score; of equals the one with more votes, then the newer one."""
-    picks = [score(candidate) for candidate in candidates]
-    picks.sort(key=lambda pick: (-pick.score, -pick.candidate.facts.votes, pick.candidate.facts.arxiv_id))
-    return picks[:count]
-
-
 def build_prompt(item: Item, pages: PaperPages) -> str:
     """Ask what the code needs to run, and what a film could show."""
     return "\n".join(

@@ -10,7 +10,7 @@ from pathlib import Path
 from briefing.dedupe import arxiv_id
 from briefing.models import Item, PaperFacts, PaperPages
 from briefing.paper_pages import read_pages
-from briefing.pick import Candidate, Pick, Reading, best, build_prompt, check_reading, most_possible
+from briefing.pick import Candidate, Pick, Reading, build_prompt, check_reading, most_possible, score
 from briefing.replies import Model, ask_once
 from briefing.store import Store
 
@@ -31,31 +31,41 @@ def choose(
 ) -> tuple[list[Pick], list[str]]:
     """The best PICKS papers of the DAYS days before `day` and `day` itself, and what went wrong on the way.
 
-    Pages and README are only read for a paper that could still be among the best with them. Papers are taken in the
-    order of what they can reach, so the first one that cannot get there ends the search. Cut off and started again it
-    goes on: pages are kept for DAYS days, and answers of the model for good.
+    Looking closer costs a slow request or a question to the model, so it is done as seldom as possible: always for the
+    paper that can still reach most, one step at a time. When that paper has no open question left, no other can beat
+    it, and it is the next pick. Cut off and started again it goes on: pages are kept for DAYS days, and answers of the
+    model for good.
     """
     problems: list[str] = []
-    looked_at: list[Candidate] = []
-    for candidate in sorted(_candidates(store, day, covered), key=most_possible, reverse=True):
-        if most_possible(candidate) < _score_to_beat(looked_at):
-            break
+    picks: list[Pick] = []
+    waiting = _candidates(store, day, covered)
+    finished: set[str] = set()
+
+    def reach(candidate: Candidate) -> tuple[float, int, str]:
+        is_finished = candidate.facts.arxiv_id in finished
+        points = score(candidate).score if is_finished else most_possible(candidate)
+        return points, candidate.facts.votes, candidate.facts.arxiv_id
+
+    while waiting and len(picks) < PICKS:
+        candidate = max(waiting, key=reach)
+        waiting.remove(candidate)
         name = candidate.facts.arxiv_id
+        if name in finished:
+            picks.append(score(candidate))
+            continue
         try:
-            candidate = replace(candidate, pages=_pages(store, candidate.facts, day, fetch_arxiv, fetch))
-            if most_possible(candidate) >= _score_to_beat(looked_at):
+            if candidate.pages is None:
+                candidate = replace(candidate, pages=_pages(store, candidate.facts, day, fetch_arxiv, fetch))
+            else:
                 candidate = replace(candidate, reading=_read_readme(store, candidate, model))
+                finished.add(name)
         except sqlite3.Error:
             raise  # the database failing is not a paper failing
         except Exception as error:  # noqa: BLE001 - one paper that cannot be looked at must not stop the others
             problems.append(f"{name}: not looked at in full: {type(error).__name__}")
-        looked_at.append(candidate)
-    return best(looked_at, PICKS), problems
-
-
-def _score_to_beat(looked_at: list[Candidate]) -> float:
-    picks = best(looked_at, PICKS)
-    return picks[-1].score if len(picks) == PICKS else 0.0
+            finished.add(name)
+        waiting.append(candidate)
+    return picks, problems
 
 
 def _candidates(store: Store, day: date, covered: set[str]) -> list[Candidate]:

@@ -13,7 +13,6 @@ from briefing.pick import (
     POINTS,
     Candidate,
     Reading,
-    best,
     build_prompt,
     check_reading,
     licence_name,
@@ -64,7 +63,7 @@ def test_fame_alone_loses_against_something_that_can_be_shown():
         paper(2, "Solving mazes", votes=2, code_url="https://github.com/a/b"),
         reading=Reading("processor", "x", ""),
     )
-    assert [pick.candidate for pick in best([famous, quiet], 2)] == [quiet, famous]
+    assert score(quiet).score > score(famous).score
 
 
 @pytest.mark.parametrize(
@@ -236,6 +235,7 @@ def test_the_command(week, capsys):
     assert written["picks"][0]["figures_allowed"] is True
     assert "1. Paper 7 (" in capsys.readouterr().out
     assert not any("2701.00001" in url for url in web.asked)  # without code it could not get there any more
+    assert len(prompts) == 5  # no question about a paper that is not picked
 
     web.asked.clear()
     prompts.clear()
