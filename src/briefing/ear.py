@@ -71,8 +71,13 @@ def for_the_ear(text: str) -> str:
     return " ".join(text.split())
 
 
+def without_tag(title: str) -> str:
+    """A title without the "Show HN:" of Hacker News."""
+    return re.sub(r"^(?:Show|Ask|Tell|Rant) HN: ", "", " ".join(title.split()))
+
+
 def spoken_name(title: str) -> str:
     """What to call a thing: its title without "Show HN:" and without its subtitle."""
-    title = re.sub(r"^(?:Show|Ask|Tell|Rant) HN: ", "", " ".join(title.split()))
+    title = without_tag(title)
     name = re.split(r":\s|\s[–—-]\s|(?<=\?)\s", title, maxsplit=1)[0]
     return for_the_ear(name).rstrip(".:, ")

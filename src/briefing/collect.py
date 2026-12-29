@@ -2,6 +2,7 @@
 
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date, timedelta
 from functools import partial
 from typing import Any
@@ -11,9 +12,11 @@ from briefing import arxiv, hf, hn, openalex, rss
 from briefing.models import Item
 from briefing.ratelimit import Limiter, SlowDownError
 from briefing.store import Store
+from briefing.text import cut_at_sentence
 
 HN_SEARCH = "https://hn.algolia.com/api/v1/search_by_date"
 HF_DAYS = 7
+MAX_TEXT = 8000  # characters kept of one entry; the longest of the first 262 had 5,814
 BACK_OFF_SECONDS = (30.0, 60.0, 120.0)
 LONGEST_PAUSE_SECONDS = 600.0
 
@@ -21,7 +24,7 @@ LONGEST_PAUSE_SECONDS = 600.0
 def _add_new(store: Store, items: list[Item]) -> int:
     before = store.count()
     for item in items:
-        store.add(item)
+        store.add(replace(item, summary=cut_at_sentence(item.summary, MAX_TEXT)))
     return store.count() - before
 
 

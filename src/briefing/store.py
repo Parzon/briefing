@@ -122,11 +122,20 @@ class Store:
             raise sqlite3.ProgrammingError("insert into items did not return a row id")
         return cur.lastrowid
 
+    def _fill_missing_summary(self, item: Item, existing_id: int) -> None:
+        if item.summary:
+            self._conn.execute(
+                "UPDATE items SET summary = ? WHERE id = ? AND summary = ''", (item.summary, existing_id)
+            )
+            self._conn.commit()
+
     def add(self, item: Item) -> int:
-        """Store the item and return its row id."""
+        """Store the item and return its row id. An item that was stored without a text gets the one it has now; a
+        text that is there is never replaced."""
         existing = self._existing_item(item)
         if existing is not None:
             self._update_points_if_higher(item, existing[0], existing[1])
+            self._fill_missing_summary(item, existing[0])
             return existing[0]
         return self._insert_item(item)
 

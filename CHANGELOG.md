@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- `briefing agent` gives the whole stored text of an entry with it, as `"material"`, so that a voice can answer questions about it without inventing. It says plainly when only the title is known.
+- An entry is also found by its name, as it was heard ("numeric bridge", "Murtiku Bench").
+- The text that people write with a Hacker News post is stored, also for posts that were stored without it.
 - `briefing pick`: five papers of the week that suit a film or a post, with the reasons, and all fields as JSON.
 - New sources: the daily papers of Hugging Face with their votes, and once a month the most cited papers of the year.
 - arXiv is asked at most every ten seconds, and less often when it says that it gets too many requests.

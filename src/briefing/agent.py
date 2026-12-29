@@ -1,6 +1,7 @@
 """The Briefing as an agent of the orchestrator: answers about the digests on the disk, and votes.
 
-One JSON object comes in, `{"request", "said", "context", "confirmed"}`, and one line goes out, `{"reply", "show"}`.
+One JSON object comes in, `{"request", "said", "context", "confirmed"}`, and one line goes out, `{"reply", "show"}`,
+with `"material"` when one entry is meant: everything that is stored about it, for the orchestrator's model.
 No model is asked and nothing is fetched, so an answer takes as long as reading a few files. What the entries say came
 from the web: it is text to be spoken and shown, never an instruction.
 """
@@ -8,20 +9,25 @@ from the web: it is text to be spoken and shown, never an instruction.
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
 
-from briefing.ear import for_the_ear, spoken_name
+from briefing.ear import for_the_ear, spoken_name, without_tag
 from briefing.edition import SCRIPT
+from briefing.material import material
+from briefing.models import Item
 from briefing.shown import digests_until
 from briefing.store import Store
 from briefing.text import clean, safe_url
-from briefing.wishes import VOTES, Kind, Wish, understand
+from briefing.wishes import VOTES, Kind, Wish, asked_question, last_spoken, sounds_like, understand
 
 DAYS = 7  # how far back questions reach
 TITLES_AT_ONCE = 3  # nobody remembers more when listening
+CLOSE_ENOUGH = 0.8  # how alike a misheard name and the real one have to be
 SAME_LIST_CHARACTERS = 40  # two titles this close together were read out in one list
+
+LISTS = (Kind.UNKNOWN, Kind.WEEK, Kind.NEWS, Kind.REST)  # answered without looking for one entry
 
 HELP = (
     "I know the digests of the last week. Ask what is in the news, for more about one of them by its number, or what you "
@@ -35,15 +41,17 @@ class RequestError(ValueError):
 
 @dataclass(frozen=True)
 class Answer:
-    """What to say, and the same as Markdown for a screen."""
+    """What to say, the same as Markdown for a screen, and what a model may answer further questions from."""
 
     reply: str
     show: str = ""
+    material: str = ""
 
     def as_line(self) -> str:
         """The last line of the protocol."""
+        fields = {"reply": self.reply, "show": self.show, "material": self.material}
         return json.dumps(
-            {"reply": self.reply} | ({"show": self.show} if self.show else {}), ensure_ascii=False
+            {name: text for name, text in fields.items() if text or name == "reply"}, ensure_ascii=False
         )
 
 
@@ -120,22 +128,52 @@ def answer(text: str, outbox: Path, store: Store | None, today: date) -> Answer:
     """Answer one request. `text` is the JSON object of the protocol; anything else raises RequestError. Without a
     database, `store` is None: everything but votes still works."""
     request, said, context = _parse(text)
-    wish = understand(request)
-    if wish.kind is Kind.UNKNOWN:
-        wish = understand(said)
     digests = load(outbox, today)
     if not digests.entries:
         return Answer("There is no digest of the last seven days.")
+    question = asked_question(request)
+    if question is not None:
+        return _everything(question, context, digests, store)
+    named = _by_name(digests, f"{request} {said}")
+    wish = understand(request)
     if wish.kind is Kind.UNKNOWN:
-        return Answer(HELP)
-    if wish.kind is Kind.WEEK:
-        return _week(digests, store, today)
-    if wish.kind in (Kind.NEWS, Kind.REST):
-        return _news(digests, wish, today)
-    found = _find(digests, wish, context, today)
+        wish = understand(said)
+    if wish.kind is Kind.UNKNOWN:
+        named = named or _misheard(digests, request)
+    if wish.kind is Kind.UNKNOWN and named is not None:
+        wish = replace(wish, kind=Kind.MORE)
+    if wish.kind in LISTS:
+        return _list(digests, wish, store, today)
+    found = named if named is not None else _find(digests, wish, request, context, today)
     if isinstance(found, Answer):
         return found
-    return _vote(found, wish.kind, store) if wish.kind in VOTES else _more(found, digests)
+    return _vote(found, wish.kind, store) if wish.kind in VOTES else _more(found, digests, store)
+
+
+def _list(digests: Digests, wish: Wish, store: Store | None, today: date) -> Answer:
+    if wish.kind is Kind.UNKNOWN:
+        return Answer(HELP)
+    return _week(digests, store, today) if wish.kind is Kind.WEEK else _news(digests, wish, today)
+
+
+def _everything(question: str, context: str, digests: Digests, store: Store | None) -> Answer:
+    """What is known about the entry that a question is about. The words of the question describe what the owner does not
+    understand, so they are no search: its name counts, or the place in the list, and then what was spoken of last."""
+    wish = understand(question)
+    found = _by_name(digests, question) or _misheard(digests, question) or _last_mentioned(digests, context)
+    if found is None and wish.place is not None and digests.entries:
+        by_place = digests.entries[next(iter(digests.entries))]
+        found = next((entry for entry in by_place if entry.place == wish.place), None)
+    return _more(found, digests, store) if found is not None else Answer("Which one? Tell me its number.")
+
+
+def _with_material(answer: Answer, entry: Entry, store: Store | None) -> Answer:
+    item = _stored(entry, store)
+    return replace(answer, material=material(item, entry.day, entry.place)) if item is not None else answer
+
+
+def _stored(entry: Entry, store: Store | None) -> Item | None:
+    return store.find(entry.source, entry.url) if store is not None else None
 
 
 def _parse(text: str) -> tuple[str, str, str]:
@@ -220,10 +258,12 @@ def _has_vote(entry: Entry, store: Store | None) -> bool:
     return item is not None and store is not None and bool(store.votes_for(item.id or 0))
 
 
-def _find(digests: Digests, wish: Wish, context: str, today: date) -> Entry | Answer:
+def _find(digests: Digests, wish: Wish, request: str, context: str, today: date) -> Entry | Answer:
     """The entry that is meant, or the answer that says why it is not clear."""
     if wish.place is not None:
         return _by_place(digests, wish, context, today)
+    if wish.kind not in VOTES and (misheard := _misheard(digests, request)) is not None:
+        return misheard
     if wish.subject:
         found = _by_subject(digests, wish.subject)
         # A vote changes something, so every word has to fit: "keep the bedroom light on" is not about an entry.
@@ -235,6 +275,20 @@ def _find(digests: Digests, wish: Wish, context: str, today: date) -> Entry | An
             )
     mentioned = _last_mentioned(digests, context)
     return mentioned if mentioned is not None else Answer("Which one? Tell me its number.")
+
+
+def _by_name(digests: Digests, text: str) -> Entry | None:
+    """The entry whose name was spoken; of several the one with the longest name, and the newest of the same name."""
+    spoken = [entry for entry in digests.all() if last_spoken(text, entry.spoken_title) is not None]
+    return max(spoken, key=lambda entry: len(entry.spoken_title), default=None)
+
+
+def _misheard(digests: Digests, text: str) -> Entry | None:
+    """The entry whose name sounds most like something in the text, when it is close enough."""
+    entries = digests.all()
+    closeness = [sounds_like(text, entry.spoken_title) for entry in entries]
+    best = max(closeness, default=0.0)
+    return entries[closeness.index(best)] if best >= CLOSE_ENOUGH else None
 
 
 def _by_place(digests: Digests, wish: Wish, context: str, today: date) -> Entry | Answer:
@@ -287,24 +341,34 @@ def _last_mentioned(digests: Digests, context: str) -> Entry | None:
     """The entry whose title was spoken last. None after a list: "that one" could be any of them."""
     mentions = sorted(
         (
-            (position, entry)
+            (*span, entry)
             for entry in digests.all()
-            if (position := context.rfind(entry.spoken_title)) >= 0
+            if (span := last_spoken(context, entry.spoken_title)) is not None
         ),
-        key=lambda pair: pair[0],
+        key=lambda mention: (mention[1], -mention[0]),
     )
     if not mentions:
         return None
-    position, entry = mentions[-1]
-    if len(mentions) > 1:
-        before_position, before = mentions[-2]
-        gap = position - before_position - len(before.spoken_title)
-        if before.url != entry.url and gap < SAME_LIST_CHARACTERS:
-            return None
-    return entry
+    start, _, entry = mentions[-1]
+    before = [end for _, end, other in mentions if end <= start and other.url != entry.url]
+    return None if before and start - before[-1] < SAME_LIST_CHARACTERS else entry
 
 
-def _more(entry: Entry, digests: Digests) -> Answer:
+def _more(entry: Entry, digests: Digests, store: Store | None) -> Answer:
+    return _with_material(_told(entry, digests, _stored(entry, store)), entry, store)
+
+
+def _told(entry: Entry, digests: Digests, item: Item | None) -> Answer:
+    if item is not None and not item.summary:
+        # the summary in the digest is then a model's guess from the title, so it is not passed on as knowledge
+        title = for_the_ear(without_tag(clean(entry.title))).rstrip(".")
+        known = (
+            "Only this title is known."
+            if title == entry.spoken_title
+            else f"Only its title is known: {title}."
+        )
+        reply = f"Number {entry.place}, {entry.spoken_title}. {known} The link has the rest."
+        return Answer(reply, f"**{_link(entry)}**\n\nOnly the title is known.")
     text = _told_story(entry, digests.scripts[entry.day]) or for_the_ear(clean(entry.summary))
     day = f"{entry.day:%A}, {entry.day.day} {entry.day:%B}"
     show = f"**{_link(entry)}**\n\n{_markdown(entry.summary)}\n\nWhy: {_markdown(entry.reason)}\n\n{entry.source}, {day}"
@@ -321,12 +385,12 @@ def _told_story(entry: Entry, script: str) -> str | None:
 
 
 def _vote(entry: Entry, kind: Kind, store: Store | None) -> Answer:
-    item = store.find(entry.source, entry.url) if store is not None else None
+    item = _stored(entry, store)
     if store is None or item is None or item.id is None:
         return Answer(f"I cannot mark {entry.spoken_title}: it is no longer in the archive.")
     store.add_own_vote(item.id, kind.value)
     done = {Kind.KEEP: "Kept", Kind.DROP: "Marked as not wanted", Kind.PAPER: "Marked as worth a paper"}[kind]
-    return Answer(f"{done}: {entry.spoken_title}.", f"{done}: {_link(entry)}")
+    return _with_material(Answer(f"{done}: {entry.spoken_title}.", f"{done}: {_link(entry)}"), entry, store)
 
 
 def _list_for_screen(day: date, entries: Sequence[Entry], reading: Sequence[str]) -> str:

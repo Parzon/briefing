@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from enum import Enum
 
 _ORDINALS = """first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth
@@ -18,8 +19,11 @@ say something story tell that the there this those thing things to today todays 
 yesterdays you your week weeks morning now number explain number have hear like want
 again bit could hey just kindly little ok okay really so thank thanks then would
 am boring bookmark did didnt dont down drop else go im interest interested interesting keep less liked lately miss missed
-need no not off other others remaining rest save thumb thumbs up upvote worth yes"""
+mean means meaning need no not off other others remaining rest save thumb thumbs up upvote worth yes"""
 _EMPTY = frozenset(_EMPTY_WORDS.split())
+
+
+LONG_NAME = 8  # letters
 
 
 class Kind(Enum):
@@ -53,7 +57,7 @@ _RULES: tuple[tuple[Kind, str], ...] = (
         Kind.REST,
         r"\bthe rest\b|\bthe others?\b|\bwhat else\b|\bother ones\b|\bremaining\b|\bgo on\b|\ball of them\b",
     ),
-    (Kind.MORE, r"\bmore\b|\bdetails?\b|\bexplain\b|\babout\b|\bwhat was\b"),
+    (Kind.MORE, r"\bmore\b|\bdetails?\b|\bexplain\b|\babout\b|\bwhat was\b|\bmean(?:s|ing)?\b"),
     (Kind.NEWS, r"\bnews\b|\bbriefing\b|\bdigest\b|\bheadlines?\b|\bwhats? (?:is )?new\b|\bpapers\b"),
 )
 
@@ -70,9 +74,49 @@ class Wish:
     refers_back: bool = False  # "that", "it": something that was spoken of before
 
 
+def plain_words(text: str) -> list[str]:
+    """The words of a text without capitals, punctuation and apostrophes, as a recogniser and a title both have them."""
+    return re.sub(r"[^\w\s]", " ", re.sub(r"['’]", "", text.casefold())).split()
+
+
+def last_spoken(text: str, name: str) -> tuple[int, int] | None:
+    """Where the name was spoken last, as (start, end), or None. Capitals, punctuation and spaces do not count, because a
+    recogniser writes "numeric bridge" for "NumericBridge". A short name has to stand by itself."""
+    letters = "".join(plain_words(name))
+    if not letters:
+        return None
+    ending = "" if len(letters) >= LONG_NAME else r"(?!\w)"
+    pattern = r"(?<!\w)" + r"[\W_]*".join(map(re.escape, letters)) + ending
+    spans = [match.span() for match in re.finditer(pattern, text.casefold())]
+    return spans[-1] if spans else None
+
+
+def sounds_like(text: str, name: str) -> float:
+    """How well the best part of the text fits a long name that was misheard, from 0 to 1: "Murtiku Bench" for
+    "MurdokuBench". 0 for a short name, where everything is similar to something."""
+    wanted = plain_words(name)
+    letters = "".join(wanted)
+    if len(letters) < LONG_NAME:
+        return 0.0
+    spoken = plain_words(text)
+    parts = (
+        "".join(spoken[start : start + length])
+        for length in range(max(1, len(wanted) - 1), len(wanted) + 3)
+        for start in range(len(spoken) - length + 1)
+    )
+    return max((SequenceMatcher(None, letters, part, autojunk=False).ratio() for part in parts), default=0.0)
+
+
+def asked_question(request: str) -> str | None:
+    """The owner's question inside a request that the orchestrator's code makes when its talk does not hold the answer:
+    `Everything about this, for a question: "How does it work?"`. None for any other request."""
+    found = re.match(r"\s*everything about this, for a question:\s*(.+)", request, re.IGNORECASE | re.DOTALL)
+    return found.group(1).strip().strip('"“”') if found else None
+
+
 def understand(text: str) -> Wish:
     """What the words ask for. The first rule that fits wins; a number alone asks for more about that entry."""
-    words = re.sub(r"[^\w\s]", " ", re.sub(r"['’]", "", text.casefold())).split()
+    words = plain_words(text)
     plain = " ".join(words)
     place = _place(words)
     kind = next((kind for kind, pattern in _RULES if re.search(pattern, plain)), Kind.UNKNOWN)

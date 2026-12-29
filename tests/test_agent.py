@@ -58,7 +58,7 @@ def outbox(tmp_path):
 def store(tmp_path):
     opened = Store(str(tmp_path / "db"))
     for name in ("alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"):
-        opened.add(Item("arxiv", f"https://e.example/{name}", name))
+        opened.add(Item("arxiv", f"https://e.example/{name}", name.title(), f"The whole abstract of {name}."))
     yield opened
     opened.close()
 
@@ -149,6 +149,109 @@ def test_more_about_an_entry_that_was_told_aloud(outbox, store):
     assert ask(outbox, store, "the second one").reply == "Number 2, Beta memory. A story. It ends."
     assert ask(outbox, store, "the third one").reply == "Number 3, Gamma quantization. Another story."
     assert ask(outbox, store, "the fourth one").reply == "Number 4, Delta tutor. All about Delta tutor."
+
+
+def test_one_entry_brings_its_whole_text_as_material(outbox, store):
+    expected = (
+        "Title: Gamma\n"
+        "Source: arXiv, a paper, https://e.example/gamma\n"
+        "In the digest of: 7 January 2027, number 3\n"
+        "Abstract, word for word:\n"
+        "The whole abstract of gamma."
+    )
+    more = ask(outbox, store, "the third one")
+    assert more.material == expected
+    assert json.loads(more.as_line())["material"] == expected
+    context = f"Owner: the third one\nVoice: {more.reply}"
+    for words in ("tell me about gamma quantization", "keep that one", "what do you mean by that?"):
+        assert ask(outbox, store, words, context=context).material == expected
+    assert "whole abstract" not in more.reply + more.show
+
+
+def test_a_list_or_a_question_back_brings_no_material(outbox, store):
+    for words in ("news", "the rest", "what did I miss this week", "keep that one", "switch on the light"):
+        found = ask(outbox, store, words)
+        assert found.material == ""
+        assert "material" not in json.loads(found.as_line())
+
+
+def test_an_entry_without_a_text_says_so(tmp_path):
+    write(
+        tmp_path,
+        TODAY,
+        entry("Show HN: Atlas \u2013 on-device Wikipedia", source="hn", summary="It works offline."),
+    )
+    store = Store(str(tmp_path / "db"))
+    store.add(Item("hn", "https://e.example/show", "Show HN: Atlas \u2013 on-device Wikipedia"))
+    found = ask(tmp_path, store, "the first one")
+    store.close()
+    assert found.reply == (
+        "Number 1, Atlas. Only its title is known: Atlas, on-device Wikipedia. The link has the rest."
+    )
+    assert (
+        "offline" not in found.reply + found.show + found.material
+    )  # the summary was guessed from the title
+    assert found.material.endswith(
+        "Only the title is known. What it does or found is not known here: say so and do not guess."
+    )
+
+
+NAMES = [
+    entry("Memory in the Last Place: Stored Records"),
+    entry("NumericBridge: Mitigating Things"),
+    entry("MurdokuBench: Interactive Reasoning"),
+    entry("Atlas: Wikipedia"),
+    entry("How Memory Works in Agents"),
+]
+
+
+@pytest.fixture
+def named(tmp_path):
+    for number, each in enumerate(NAMES):
+        each["url"] = f"https://e.example/{number}"
+    write(tmp_path, TODAY, *NAMES)
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("words", "place"),
+    [
+        ("What do you mean, memory in the last place?", 1),
+        ("what is numeric bridge", 2),
+        ("and Murtiku Bench?", 3),
+        ("what is Atlas", 4),
+        ("Tell me more about the paper memory in the last place", 1),
+    ],
+)
+def test_a_name_is_understood_as_it_was_heard(named, words, place):
+    assert ask(named, None, words).reply.startswith(f"Number {place}, ")
+
+
+def everything(question):
+    return f'Everything about this, for a question: "{question}"'
+
+
+def test_a_question_that_the_talk_could_not_answer(named):
+    told = "Owner: news\nVoice: Number 1, Memory in the Last Place. Number 2, NumericBridge.\nOwner: the second one\nVoice: "
+    told += "Number 2, numeric bridge. All about it."
+    for question, place in (
+        ("How does that work?", 2),  # "work" also stands in a title, but only describes the question
+        ("What do you mean by memory?", 2),
+        ("What do you mean, memory in the last place?", 1),
+        ("And murdoku bench, what does it measure?", 3),
+        ("What about the fourth one?", 2),  # what was spoken of last counts before a place in the list
+    ):
+        assert ask(named, None, everything(question), context=told).reply.startswith(f"Number {place}, ")
+    assert ask(named, None, everything("Is the fourth one good?")).reply.startswith("Number 4, ")
+    assert ask(named, None, everything("How does that work?")).reply == "Which one? Tell me its number."
+
+
+def test_a_misheard_name_is_never_enough_for_a_vote(named, tmp_path):
+    store = Store(str(tmp_path / "db"))
+    store.add(Item("arxiv", "https://e.example/2", "MurdokuBench"))
+    assert ask(named, store, "keep Murtiku Bench").reply == "Which one? Tell me its number."
+    assert ask(named, store, "keep murdoku bench").reply == "Kept: MurdokuBench."
+    store.close()
 
 
 def test_the_exact_words_are_used_when_the_request_says_nothing(outbox, store):
