@@ -1,0 +1,19 @@
+# The daily run. ~/.config/systemd/user/briefing-run.service, started by briefing-run.timer at 07:00.
+[Unit]
+Description=The Briefing: collect, score and write today's digest
+After=llm.service
+StartLimitIntervalSec=6h
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+Environment=PYTHONPATH=%h/apps/briefing/current/src PYTHONDONTWRITEBYTECODE=1
+ExecStart=/bin/sh -c 'exec python3 -m briefing run --config %h/apps/briefing/config/config.json --db %h/apps/briefing/data/briefing.sqlite3 --outbox %h/apps/briefing/outbox --date "$(date +%%F)"'
+# 3: written, but a source or the voice failed. 4: today is already written. 5: another run is going.
+SuccessExitStatus=3 4 5
+# 2: the config is wrong, and trying again does not repair it.
+RestartPreventExitStatus=2
+# After a kill, a timeout or a morning without a network the next try goes on where this one stopped.
+Restart=on-failure
+RestartSec=5min
+TimeoutStartSec=2h

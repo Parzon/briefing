@@ -40,7 +40,7 @@ The last two are optional.
 - **Reading list:** a file with one JSON object per line, `{"id", "added", "url", "text"}`, written by another program. Its entries come first in the next digest, each once.
 - **Speech:** a program that is called with `--out FILE.wav` and gets the text on standard input, such as [cpu-voice](https://github.com/Parzon/cpu-voice). The day's folder then also has `spoken.txt` and `spoken.wav`. The digest is on the disk before the voice starts, so a voice that fails costs only the sound; running the day again tries it again.
 
-A run that was cut off is started again with the same command and goes on where it stopped. Exit codes: 0 written, 1 every source failed, 2 the config is wrong, 3 written but something failed, 4 the day was already written, 5 another run is going.
+A run that was cut off is started again with the same command and goes on where it stopped. Exit codes: 0 written, 1 every source failed, 2 the config is wrong, 3 written but something failed, 4 the day was already written, 5 another run is going. [docs/briefing-run.service](docs/briefing-run.service) runs it every morning and starts it again after a cut.
 
 ### Other commands
 
@@ -71,4 +71,4 @@ Being measured. The method is fixed in [docs/evaluation/protocol.md](docs/evalua
 
 ## Licence
 
-MIT for this code, which uses only the Python standard library. The programs it can talk to have their own: Muse Glimmer 1.5 30B behind llama.cpp for the scores, and cpu-voice (MIT, with the Kokoro voice under Apache 2.0) for the sound.
+MIT for this code, which uses only the Python standard library. The programs it can talk to have their own: Muse Glimmer 1.5 30B (Apache 2.0) behind llama.cpp (MIT) for the scores, and cpu-voice (MIT, with the Kokoro voice under Apache 2.0) for the sound.
