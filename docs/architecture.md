@@ -34,7 +34,7 @@ flowchart LR
   program <--> database[("SQLite file: items, votes, stories, kept answers of the model, marks")]
   program -->|"HTTP, localhost:9931"| model["llama.cpp server"]
   program -->|"text in, WAV out"| voice["cpu-voice speak"]
-  program <--> outbox[("outbox/DATE/: digest as text and HTML, meta.json, spoken.txt, spoken.wav")]
+  program <--> outbox[("outbox/DATE/: digest as text and HTML, meta.json, gists.json, spoken.txt, spoken.wav")]
   orchestrator["orchestrator"] -->|"JSON on standard input"| agent["briefing agent"]
   outbox --> agent
   agent <-->|votes| database
@@ -139,7 +139,7 @@ flowchart TB
 | Score, word for the ear | entry, exact question and model | a row in `replies`; the key has a hash of the whole prompt and the model's name, so other topics, another wording or another model ask again |
 | Write the digest | day | the folder `outbox/DATE` with its `meta.json`, written as `DATE.tmp`, flushed, then renamed |
 | Show a reading list entry | entry | its id in the `meta.json` of the digest that showed it |
-| Script, sound | day | `spoken.txt`, `spoken.wav`, each renamed into place when whole |
+| A few words on each entry, script, sound | day | `gists.json`, `spoken.txt`, `spoken.wav`, each renamed into place when whole |
 
 `--force` collects and writes the day again. It does not ask the same model the same question again.
 
@@ -154,7 +154,7 @@ A refused answer goes back with the reasons, three rounds at most (`story.tell`)
 
 **Five papers out of three hundred.** `pick.score` gives up to 100 points: votes 10, stars 10, code 15, licence 20, runs here 25, something to see 20. Licence and README cost a slow request and a question to the model, so `picking.choose` always takes the paper that can still reach most (`pick.most_possible`) and learns one thing more about it. A paper without open questions on top is the next pick, because no other can pass it.
 
-**One question through the agent.** `wishes` turns the spoken words into a wish by plain rules, and what fits none of them is a wish for the news. An answer gives what there is: `telling` says the nearest news when the wanted day is missing, and never explains how to ask. `tests/spoken_requests.txt` and its sequel hold 141 ways of asking, with the mishearings. An entry is found by its name first, as a recogniser may have written it, then by its number in the list that was read out last, then by what was spoken of last. Names that are only similar are good enough for an answer, never for a vote. With one entry comes `material`: title, source, link and the stored text word for word, at most 4,000 characters, or the plain statement that only the title is known. The orchestrator gives it to the model that talks, not to the one that chooses agents, because it is text from the web.
+**One question through the agent.** `wishes` turns the spoken words into a wish by plain rules, and what fits none of them is a wish for the news, unless the words are plainly about something else, such as the lights: then the answer is `not_mine`, and the orchestrator asks somebody else. After the word "number", `places` takes the number that sounds nearest, because nearly every word there is one. An answer gives what there is: `telling` says the nearest news when the wanted day is missing, and never explains how to ask. `tests/spoken_requests.txt` and its sequel hold 141 ways of asking, and four more lists the misheard numbers and the questions for others. Each second list was written after the rules, and its first line says how many were right at first sight. An entry is found by its name first, as a recogniser may have written it, then by its number in the list that was read out last, then by what was spoken of last. Names that are only similar are good enough for an answer, never for a vote. With one entry comes `material`: title, source, link and the stored text word for word, at most 4,000 characters, or the plain statement that only the title is known. The orchestrator gives it to the model that talks, not to the one that chooses agents, because it is text from the web.
 
 **The pause between arXiv requests.** `store.take_slot` gives out moments in a write transaction: the later of now and ten seconds after the last one. The caller sleeps until its moment. Two processes therefore get two different moments, and a restart finds the last one in the file.
 
