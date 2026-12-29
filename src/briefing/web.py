@@ -1,25 +1,53 @@
-"""The only module that opens a connection: fetchers for the sources and the reader model."""
+"""The only module that opens a connection: fetchers for the sources, and the local model."""
 
 import json
+import time
 import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+MAX_BODY_BYTES = 10_000_000  # the largest of the five real answers had 0.15 MB on 2026-12-29
+MAX_FETCH_SECONDS = 120.0  # for one answer as a whole; `timeout` only limits the wait for the next piece
+CHUNK_BYTES = 65_536
 
-def http_fetchers(timeout: float = 30.0) -> dict[str, Callable[[str], Any]]:
+
+class BodyTooLargeError(ValueError):
+    """A server sent more than the limit. Nothing of the answer is used."""
+
+
+class BodyTooSlowError(TimeoutError):
+    """A server kept sending for longer than the limit. Nothing of the answer is used."""
+
+
+def _read_body(response: Any, max_bytes: int, max_seconds: float) -> bytes:
+    deadline = time.monotonic() + max_seconds
+    chunks: list[bytes] = []
+    size = 0
+    # read1 gives what has arrived; read would wait for a whole chunk, and the deadline would never be looked at
+    while chunk := response.read1(CHUNK_BYTES):
+        size += len(chunk)
+        if size > max_bytes:
+            raise BodyTooLargeError(f"more than {max_bytes} bytes")
+        if time.monotonic() > deadline:
+            raise BodyTooSlowError(f"more than {max_seconds:.0f} seconds")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def http_fetchers(
+    timeout: float = 30.0, *, max_bytes: int = MAX_BODY_BYTES, max_seconds: float = MAX_FETCH_SECONDS
+) -> dict[str, Callable[[str], Any]]:
     """Real fetchers for the command line: {"text": fetch_text, "json": fetch_json}. Both GET the
     url with urllib.request (header User-Agent: briefing/1, the given timeout) and decode the body
-    as UTF-8; fetch_json also parses it as JSON. Creating them does no network access."""
+    as UTF-8; fetch_json also parses it as JSON. Creating them does no network access.
+
+    An answer of more than `max_bytes` raises BodyTooLargeError as soon as the limit is passed, and one that takes
+    more than `max_seconds` raises BodyTooSlowError: a source that misbehaves costs itself, not the whole run."""
 
     def fetch_text(url: str) -> str:
         request = urllib.request.Request(url, headers={"User-Agent": "briefing/1"})
-        response = urllib.request.urlopen(request, timeout=timeout)
-        try:
-            return response.read().decode("utf-8")
-        finally:
-            close = getattr(response, "close", None)
-            if close is not None:
-                close()
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return _read_body(response, max_bytes, max_seconds).decode("utf-8")
 
     def fetch_json(url: str) -> dict[str, Any]:
         return json.loads(fetch_text(url))
@@ -28,13 +56,14 @@ def http_fetchers(timeout: float = 30.0) -> dict[str, Callable[[str], Any]]:
 
 
 def http_model(
-    url: str = "http://127.0.0.1:9931/v1/chat/completions", timeout: float = 120.0
+    url: str = "http://127.0.0.1:9931/v1/chat/completions", timeout: float = 600.0
 ) -> Callable[[str], str]:
     """The real reader model for the command line: a function model(prompt) -> str that POSTs
     {"messages": [{"role": "user", "content": prompt}], "temperature": 0.2, "reasoning_effort": "low"} as JSON
     to an OpenAI-compatible chat endpoint and returns choices[0]["message"]["content"] of the reply.
     Low effort because scoring one item needs little thought: measured on 2026-12-29, the scores were the same as
-    at the model's default effort, in 8 seconds instead of 35.
+    at the model's default effort, in 8 seconds instead of 35. The long timeout is for a busy server, which keeps
+    requests waiting in line; asking again would only make the line longer.
     Creating it does no network access."""
 
     def model(prompt: str) -> str:
@@ -51,13 +80,8 @@ def http_model(
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        response = urllib.request.urlopen(request, timeout=timeout)
-        try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             data = json.loads(response.read().decode("utf-8"))
-        finally:
-            close = getattr(response, "close", None)
-            if close is not None:
-                close()
         return data["choices"][0]["message"]["content"]
 
     return model
