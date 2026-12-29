@@ -18,6 +18,7 @@ STORY_WORDS = (50, 90)  # asked for are 60 to 80
 LINE_WORDS = 15
 MIN_EVIDENCE_WORDS = 5
 MOST_WORDS_OF_A_NAME = 3
+MOST_COPIED_WORDS = 6
 
 Ask = Callable[[Item, str, Callable[[str], str | None]], str | None]
 """(the entry, the prompt, the check) -> the checked text, or None when there is none."""
@@ -63,7 +64,7 @@ Rules, checked by a program:
 - Everyday words. Words that only the authors use, such as loss, budget, record or framework, are said in another way:
   what happens, to whom, and what it costs. Each sentence has to be clear to somebody who knows only the ones before.
 - No list of features, no brackets, nothing that only works in print, such as "respectively".
-- Do not recite the item. Think of what you would remember tomorrow, and say that. Say what happens, not what
+- Do not recite the item: never more than six of its words in a row. Think of what you would remember tomorrow, and say that. Say what happens, not what
   property something has. Reciting: "It derives seven types of overeager behaviour." Telling: "You ask it to tidy up,
   and it deletes your backup."
 
@@ -163,6 +164,8 @@ def judge_story(reply: str, item: Item) -> tuple[str, list[str]]:
     words = len(story.split())
     if not STORY_WORDS[0] <= words <= STORY_WORDS[1]:
         problems.append(f"it has {words} words, 60 to 80 are wanted")
+    if copied := _copied_run(story, source_text(item)):
+        problems.append(f'"{copied}" is recited from the item, say it in your own words')
     if story.casefold().startswith(spoken_name(item.title).casefold()):
         problems.append("it begins with its name, which was said just before")
     if len(counted := spoken_numbers(story)) > 1:
@@ -175,6 +178,17 @@ def judge_story(reply: str, item: Item) -> tuple[str, list[str]]:
     problems.extend(f'"{fact}" is not in the item' for fact in unknown_facts(story, source_text(item)))
     problems.extend(_evidence_problems(surprising, evidence, item))
     return story, problems
+
+
+def _copied_run(story: str, source: str) -> str:
+    """The first run of more than MOST_COPIED_WORDS words that stands in the source as well, or ""."""
+    words, length = story.split(), MOST_COPIED_WORDS + 1
+    spaced_source = f" {' '.join(re.findall(r'\w+', source.casefold()))} "
+    for start in range(len(words) - length + 1):
+        run = " ".join(words[start : start + length])
+        if f" {' '.join(re.findall(r'\w+', run.casefold()))} " in spaced_source:
+            return run
+    return ""
 
 
 def _evidence_problems(
@@ -264,7 +278,11 @@ def tell(item: Item, prompt: str, judge: Judge, ask: Ask) -> str | None:
             return None  # nobody answered
         reply, problems = refused[-1]
         reasons = "\n".join(f"- {problem}" for problem in problems)
-        asked = f"{prompt}\n\nYour last answer was:\n{reply}\n\nIt was refused:\n{reasons}\n\nSend the whole JSON again, corrected."
+        asked = (
+            f"{prompt}\n\nYour last answer was:\n{reply}\n\nIt was refused:\n{reasons}\n\n"
+            "Send the whole JSON again. Change only what was refused and keep the rest as you told it: do not go back "
+            "to the sentences of the item."
+        )
     return None
 
 

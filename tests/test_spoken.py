@@ -111,6 +111,7 @@ def test_the_examples_in_the_prompt_obey_the_rules(example, item):
         ),
         ({"what": STORY["what"].replace("a small", "a (small)")}, "cannot be spoken"),
         ({"what": "Last Place " + STORY["what"]}, "it begins with its name"),
+        ({"what": "Somebody saw that an account of losses keeps the agent from anything bad."}, "is recited"),
         ({"evidence": "A small memory raises success to 58.2 percent"}, "not copied letter by letter"),
         ({"evidence": "raises success"}, "not copied letter by letter"),
         (
