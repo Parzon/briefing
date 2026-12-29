@@ -78,6 +78,7 @@ Three entries decide between first and last, so this is a hint and no proof. [Th
 - One user, one machine, English only.
 - A new entry costs one question to the model, about 10 seconds on a free server and minutes on a crowded one.
 - The check of the spoken edition sees numbers and names. It does not see a right number at the wrong thing, or a wrong claim without either.
+- The limit on questions counts per run: a run that was cut off gets a new one when it starts again.
 - Votes are counted, but the topic weights do not learn from them yet.
 - The arXiv holidays are listed to the end of 2027.
 
