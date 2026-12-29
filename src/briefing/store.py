@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 
 from briefing.models import Item
@@ -22,11 +23,11 @@ def _decode(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value)
 
 
-def _encode_tags(tags) -> str:
+def _encode_tags(tags: Iterable[str]) -> str:
     return json.dumps(list(tags))
 
 
-def _decode_tags(value: str | None) -> tuple:
+def _decode_tags(value: str | None) -> tuple[str, ...]:
     if not value:
         return ()
     return tuple(json.loads(value))
@@ -43,7 +44,15 @@ class Store:
     _COLUMNS = "id, source, url, title, summary, published, external_id, points, tags"
 
     def __init__(self, path: str = ":memory:"):
-        self._conn = sqlite3.connect(path)
+        self._conn: sqlite3.Connection = sqlite3.connect(path)
+        self._create_items_table()
+        self._ensure_tags_column()
+        self._create_votes_table()
+        self._create_story_tables()
+        self._seed_next_story_id()
+        self._conn.commit()
+
+    def _create_items_table(self) -> None:
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS items (
@@ -60,9 +69,13 @@ class Store:
             )
             """
         )
+
+    def _ensure_tags_column(self) -> None:
         columns = {row[1] for row in self._conn.execute("PRAGMA table_info(items)")}
         if "tags" not in columns:
             self._conn.execute("ALTER TABLE items ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'")
+
+    def _create_votes_table(self) -> None:
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS votes (
@@ -73,6 +86,8 @@ class Store:
             )
             """
         )
+
+    def _create_story_tables(self) -> None:
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS story_assignments (
@@ -89,17 +104,24 @@ class Store:
             )
             """
         )
-        if self._conn.execute("SELECT value FROM story_meta WHERE key = 'next_story_id'").fetchone() is None:
-            max_id = self._conn.execute(
-                "SELECT COALESCE(MAX(story_id), 0) FROM story_assignments"
-            ).fetchone()[0]
+
+    def _seed_next_story_id(self) -> None:
+        if self._stored_next_story_id() is None:
             self._conn.execute(
                 "INSERT INTO story_meta (key, value) VALUES ('next_story_id', ?)",
-                (max_id + 1,),
+                (self._computed_next_story_id(),),
             )
-        self._conn.commit()
 
-    def _to_item(self, row) -> Item:
+    def _stored_next_story_id(self) -> int | None:
+        row = self._conn.execute("SELECT value FROM story_meta WHERE key = 'next_story_id'").fetchone()
+        return row[0] if row is not None else None
+
+    def _computed_next_story_id(self) -> int:
+        return self._conn.execute("SELECT COALESCE(MAX(story_id), 0) + 1 FROM story_assignments").fetchone()[
+            0
+        ]
+
+    def _to_item(self, row: tuple[int, str, str, str, str, str | None, str, int, str]) -> Item:
         return Item(
             id=row[0],
             source=row[1],
@@ -112,20 +134,29 @@ class Store:
             tags=_decode_tags(row[8]),
         )
 
-    def add(self, item: Item) -> int:
-        """Store the item and return its row id."""
-        existing = self._conn.execute(
+    def _to_items(
+        self, rows: Iterable[tuple[int, str, str, str, str, str | None, str, int, str]]
+    ) -> list[Item]:
+        return [self._to_item(row) for row in rows]
+
+    def _existing_item(self, item: Item) -> tuple[int, int] | None:
+        row = self._conn.execute(
             "SELECT id, points FROM items WHERE source = ? AND url = ?",
             (item.source, item.url),
         ).fetchone()
-        if existing is not None:
-            if item.points > existing[1]:
-                self._conn.execute(
-                    "UPDATE items SET points = ? WHERE id = ?",
-                    (item.points, existing[0]),
-                )
-                self._conn.commit()
-            return existing[0]
+        if row is None:
+            return None
+        return (row[0], row[1])
+
+    def _update_points_if_higher(self, item: Item, existing_id: int, existing_points: int) -> None:
+        if item.points > existing_points:
+            self._conn.execute(
+                "UPDATE items SET points = ? WHERE id = ?",
+                (item.points, existing_id),
+            )
+            self._conn.commit()
+
+    def _insert_item(self, item: Item) -> int:
         cur = self._conn.execute(
             "INSERT INTO items (source, url, title, summary, published, external_id, points, tags)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -141,11 +172,21 @@ class Store:
             ),
         )
         self._conn.commit()
+        if cur.lastrowid is None:
+            raise sqlite3.ProgrammingError("insert into items did not return a row id")
         return cur.lastrowid
+
+    def add(self, item: Item) -> int:
+        """Store the item and return its row id."""
+        existing = self._existing_item(item)
+        if existing is not None:
+            self._update_points_if_higher(item, existing[0], existing[1])
+            return existing[0]
+        return self._insert_item(item)
 
     def get(self, item_id: int) -> Item | None:
         """Return the item with this row id (with `id` set), or None."""
-        row = self._conn.execute(f"SELECT {self._COLUMNS} FROM items WHERE id = ?", (item_id,)).fetchone()
+        row = self._conn.execute(f"SELECT {self._COLUMNS} FROM items WHERE id = ?", (item_id,)).fetchone()  # noqa: S608 -- _COLUMNS is a fixed class constant, not user input
         if row is None:
             return None
         return self._to_item(row)
@@ -153,28 +194,26 @@ class Store:
     def all(self) -> list[Item]:
         """All items, newest `published` first; items with no date come last; ties by row id ascending."""
         rows = self._conn.execute(
-            f"SELECT {self._COLUMNS} FROM items ORDER BY (published IS NULL) ASC, published DESC, id ASC"
+            f"SELECT {self._COLUMNS} FROM items ORDER BY (published IS NULL) ASC, published DESC, id ASC"  # noqa: S608 -- _COLUMNS is a fixed class constant, not user input
         ).fetchall()
-        return [self._to_item(row) for row in rows]
+        return self._to_items(rows)
 
     def since(self, when: datetime) -> list[Item]:
         """Items with `published` >= `when`, newest first. Items with no date are left out."""
         rows = self._conn.execute(
-            f"SELECT {self._COLUMNS} FROM items WHERE published >= ? ORDER BY published DESC, id ASC",
+            f"SELECT {self._COLUMNS} FROM items WHERE published >= ? ORDER BY published DESC, id ASC",  # noqa: S608 -- _COLUMNS is a fixed class constant, not user input
             (_encode(when),),
         ).fetchall()
-        return [self._to_item(row) for row in rows]
+        return self._to_items(rows)
 
     def count(self) -> int:
         return self._conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
 
-    def add_vote(self, vote: Vote) -> bool:
-        """Store the vote and return True; return False if update_id is already stored.
-
-        Raises ValueError if vote.item_id is not a stored item (checked first).
-        """
+    def _require_known_item(self, vote: Vote) -> None:
         if self._conn.execute("SELECT 1 FROM items WHERE id = ?", (vote.item_id,)).fetchone() is None:
             raise ValueError(f"unknown item id: {vote.item_id!r}")
+
+    def _insert_vote(self, vote: Vote) -> bool:
         try:
             self._conn.execute(
                 "INSERT INTO votes (update_id, user_id, item_id, action) VALUES (?, ?, ?, ?)",
@@ -186,6 +225,14 @@ class Store:
         self._conn.commit()
         return True
 
+    def add_vote(self, vote: Vote) -> bool:
+        """Store the vote and return True; return False if update_id is already stored.
+
+        Raises ValueError if vote.item_id is not a stored item (checked first).
+        """
+        self._require_known_item(vote)
+        return self._insert_vote(vote)
+
     def votes_for(self, item_id: int) -> list[Vote]:
         """Every stored vote on the item, ordered by update_id ascending."""
         rows = self._conn.execute(
@@ -194,20 +241,23 @@ class Store:
         ).fetchall()
         return [Vote(update_id=row[0], user_id=row[1], item_id=row[2], action=row[3]) for row in rows]
 
-    def vote_counts(self, item_id: int) -> dict:
-        """Counts per action, each user counted once by their latest vote."""
-        counts = {action: 0 for action in ACTIONS}
+    def _latest_votes_by_user(self, item_id: int) -> dict[int, Vote]:
         latest: dict[int, Vote] = {}
         for vote in self.votes_for(item_id):
             current = latest.get(vote.user_id)
             if current is None or vote.update_id > current.update_id:
                 latest[vote.user_id] = vote
-        for vote in latest.values():
+        return latest
+
+    def vote_counts(self, item_id: int) -> dict[str, int]:
+        """Counts per action, each user counted once by their latest vote."""
+        counts = {action: 0 for action in ACTIONS}
+        for vote in self._latest_votes_by_user(item_id).values():
             if vote.action in counts:
                 counts[vote.action] += 1
         return counts
 
-    def vote_totals(self) -> dict:
+    def vote_totals(self) -> dict[int, dict[str, int]]:
         """{item_id: vote_counts(item_id)} for every item with at least one vote."""
         rows = self._conn.execute("SELECT DISTINCT item_id FROM votes ORDER BY item_id ASC").fetchall()
         return {row[0]: self.vote_counts(row[0]) for row in rows}
@@ -219,7 +269,7 @@ class Store:
         ).fetchone()
         return row[0] if row is not None else None
 
-    def stories(self) -> dict:
+    def stories(self) -> dict[int, list[int]]:
         """{story id: [member item ids, ascending]} for every non-empty story."""
         rows = self._conn.execute(
             "SELECT story_id, item_id FROM story_assignments ORDER BY story_id ASC, item_id ASC"
@@ -232,15 +282,15 @@ class Store:
     def story_items(self, story_id: int) -> list[Item]:
         """Member items, oldest `published` first, ties by id ascending."""
         rows = self._conn.execute(
-            f"SELECT {self._COLUMNS} FROM items"
+            f"SELECT {self._COLUMNS} FROM items"  # noqa: S608 -- _COLUMNS is a fixed class constant, not user input
             " JOIN story_assignments ON story_assignments.item_id = items.id"
             " WHERE story_assignments.story_id = ?"
             " ORDER BY (items.published IS NULL) ASC, items.published ASC, items.id ASC",
             (story_id,),
         ).fetchall()
-        return [self._to_item(row) for row in rows]
+        return self._to_items(rows)
 
-    def story_assignments(self) -> dict:
+    def story_assignments(self) -> dict[int, int]:
         """{item id: story id} for every assigned item."""
         rows = self._conn.execute(
             "SELECT item_id, story_id FROM story_assignments ORDER BY item_id ASC"
@@ -249,34 +299,35 @@ class Store:
 
     def next_story_id(self) -> int:
         """The next story id to use; ids are never reused."""
-        row = self._conn.execute("SELECT value FROM story_meta WHERE key = 'next_story_id'").fetchone()
-        if row is not None:
-            return row[0]
-        return self._conn.execute("SELECT COALESCE(MAX(story_id), 0) + 1 FROM story_assignments").fetchone()[
-            0
-        ]
+        stored = self._stored_next_story_id()
+        return stored if stored is not None else self._computed_next_story_id()
 
-    def set_story_assignments(self, assignments, next_story_id=None) -> None:
+    def _store_assignments(self, assignments: Mapping[int, int]) -> None:
+        self._conn.executemany(
+            "INSERT OR REPLACE INTO story_assignments (item_id, story_id) VALUES (?, ?)",
+            list(assignments.items()),
+        )
+
+    def _store_next_story_id(self, next_story_id: int) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO story_meta (key, value) VALUES ('next_story_id', ?)",
+            (next_story_id,),
+        )
+
+    def set_story_assignments(self, assignments: Mapping[int, int], next_story_id: int | None = None) -> None:
         """Store item->story assignments in one transaction, optionally the next id."""
         if not assignments and next_story_id is None:
             return
         try:
             if assignments:
-                self._conn.executemany(
-                    "INSERT OR REPLACE INTO story_assignments (item_id, story_id) VALUES (?, ?)",
-                    list(assignments.items()),
-                )
+                self._store_assignments(assignments)
             if next_story_id is not None:
-                self._conn.execute(
-                    "INSERT OR REPLACE INTO story_meta (key, value) VALUES ('next_story_id', ?)",
-                    (next_story_id,),
-                )
+                self._store_next_story_id(next_story_id)
             self._conn.commit()
-        except Exception:
+        except sqlite3.Error:
             self._conn.rollback()
             raise
 
     def close(self) -> None:
-        if self._conn is not None:
-            self._conn.close()
-            self._conn = None
+        # sqlite3 close is idempotent, so a second close needs no guard.
+        self._conn.close()
