@@ -43,6 +43,16 @@ def shorten(text: str, limit: int) -> str:
     return text[: limit - 1] + ELLIPSIS
 
 
+def cut_at_sentence(text: str, limit: int) -> str:
+    """At most `limit` characters: unchanged when it fits, otherwise up to the last sentence that ends in time, or the
+    last word when there is none."""
+    if len(text) <= limit:
+        return text
+    head = text[: limit + 1]
+    end = max(head.rfind(stop) for stop in (". ", "! ", "? "))
+    return head[: end + 1] if end > 0 else head[:limit].rsplit(" ", 1)[0]
+
+
 def safe_url(url: str) -> str | None:
     """The URL to link to, or None when it must not be linked.
 

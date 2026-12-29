@@ -52,7 +52,7 @@ What it sounds like, from the spoken edition of 29 December 2026:
 
 | Command | What it does |
 |---|---|
-| `briefing agent --db DB --outbox DIR` | Answers one request in words, as JSON on standard input: "what is in the news", "more about the third one", "keep that one", "what did I miss this week". [docs/agent.toml](docs/agent.toml) is the entry for a voice orchestrator |
+| `briefing agent --db DB --outbox DIR` | Answers one request in words, as JSON on standard input: "what is in the news", "more about the third one", "keep that one", "what did I miss this week". When one entry is meant, everything stored about it comes along as `material` for a model to answer from. [docs/agent.toml](docs/agent.toml) is the entry for a voice orchestrator |
 | `briefing pick --db DB --date DAY [--json FILE] [--covered PATH]` | Five papers of the last seven days that suit a film or a post, scored by votes, code, licence, what they need to run and whether there is something to see. Needs a source of type `hf` |
 | `briefing scorecard --db DB --outbox DIR --date DAY` | How many picks of that week were wanted, from the votes |
 | `briefing compare --config C --db DB --labels L --interests I` | The model's order against plain keywords, on entries you labelled |

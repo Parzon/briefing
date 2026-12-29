@@ -1,10 +1,11 @@
-# The suggested entry for the orchestrator's agents.toml. It takes the place of the stand-in "day" for the news.
+# The suggested entry for the orchestrator's agents.toml.
 # The paths are those of the deployed copy in ~/apps/briefing; the shell is there only to know $HOME. `[..]` may be left out, `(a|b)` is one of
 # these, `*` is any words.
 
 [[agent]]
 id = "briefing"
-name = "The Briefing"
+name = "News"
+group = "every-day"
 command = ["sh", "-c", "PYTHONPATH=$HOME/apps/briefing/current/src exec python3 -m briefing agent --db $HOME/apps/briefing/data/briefing.sqlite3 --outbox $HOME/apps/briefing/outbox"]
 good_for = "the news digest of this morning and of the last week (papers, releases, posts): the list, more about one entry, keep or reject an entry, what was missed this week. Not the calendar, mail or notes"
 examples = [
@@ -14,6 +15,9 @@ examples = [
   "what did I miss this week",
   "anything about small models in the briefing",
   "I am not interested in number two",
+  "read me the headlines",
+  "which paper should I read first",
+  "what do you mean, memory in the last place",
 ]
 phrases = [
   "[whats|what is|read me|give me|tell me] [in] [the|todays|my] (briefing|news|headlines) [today|for today|this morning]",

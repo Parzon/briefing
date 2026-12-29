@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from briefing.models import Item
+from briefing.rss import clean_text
 
 
 def _published(created_at_i: Any) -> datetime | None:
@@ -32,6 +33,7 @@ def _hit_to_item(hit: dict[str, Any]) -> Item | None:
         source="hn",
         url=_url(hit, external_id),
         title=title,
+        summary=clean_text(text) if isinstance(text := hit.get("story_text"), str) else "",
         published=_published(hit.get("created_at_i")),
         external_id=external_id,
         points=_points(hit),
@@ -44,6 +46,7 @@ def parse_hits(payload: dict[str, Any]) -> list[Item]:
     For each hit: source "hn"; external_id is the hit's objectID as a string;
     title from "title" (hits with a missing or empty title are skipped);
     url from "url", or "https://news.ycombinator.com/item?id=<objectID>" when url is missing or empty;
+    summary is the text that the person wrote with the post, "story_text", as plain text, or "" when there is none;
     points as an int (missing or None counts as 0);
     published from "created_at_i" (seconds since the epoch, UTC), or None when absent.
     A payload without "hits" gives an empty list.
