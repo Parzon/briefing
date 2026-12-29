@@ -132,7 +132,9 @@ flowchart TB
 
 **One item through the voice.** `spoken.build_prompt` asks for two or three sentences. `spoken.check_wording` refuses links, symbols and wrong lengths, and `facts.unknown_facts` refuses every number and every name that is not in the entry. After a refusal the entry is announced with its title and, if it passes the same check, the summary of the digest. Entries with almost no text of their own never go to the model.
 
-**The pause between arXiv requests.** `store.take_slot` gives out moments in a write transaction: the later of now and three seconds after the last one. The caller sleeps until its moment. Two processes therefore get two different moments, and a restart finds the last one in the file.
+**Five papers out of three hundred.** `pick.score` gives up to 100 points: votes 10, stars 10, code 15, licence 20, runs here 25, something to see 20. Licence and README cost a slow request and a question to the model, so `picking.choose` always takes the paper that can still reach most (`pick.most_possible`) and learns one thing more about it. A paper without open questions on top is the next pick, because no other can pass it.
+
+**The pause between arXiv requests.** `store.take_slot` gives out moments in a write transaction: the later of now and ten seconds after the last one. The caller sleeps until its moment. Two processes therefore get two different moments, and a restart finds the last one in the file.
 
 **Is a source quiet or dead?** `health` counts back from today over the days with a run on which the source could have had news. For arXiv those are the mornings after an announcement: not the weekend, and not after the batch of a holiday.
 
