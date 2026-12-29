@@ -6,7 +6,7 @@
 - arXiv is asked at most every ten seconds, and less often when it says that it gets too many requests.
 - A limit on the questions to the model per run (`"scoring"` in the config); your keywords decide what goes first.
 - What you saved on the phone comes first in the next digest, each entry once (`"reading_list"` in the config).
-- A spoken edition of about five minutes (`"speech"` in the config). Numbers and names that are not in the entry are refused.
+- A spoken edition of two to three minutes (`"speech"` in the config): three things are told as to a friend, the rest is named. Long sentences, print words, recited passages, and numbers or names that are not in the entry are refused.
 - `briefing agent`: ask for the news by voice, for more about one entry, keep or reject it, or hear what you missed.
 - `briefing scorecard`: how many picks of a week were wanted, from the votes.
 - `briefing compare`: the model against plain keywords on labelled entries.

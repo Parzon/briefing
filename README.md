@@ -44,6 +44,10 @@ The last two are optional. [docs/config.example.json](docs/config.example.json) 
 
 A run that was cut off is started again with the same command and goes on where it stopped. Exit codes: 0 written, 1 every source failed, 2 the config is wrong, 3 written but something failed, 4 the day was already written, 5 another run is going. [docs/briefing-run.service](docs/briefing-run.service) runs it every morning and starts it again after a cut.
 
+What it sounds like, from the spoken edition of 29 December 2026:
+
+> The third is a paper called Looped Weight-Space Programming. A language model wrote the numbers inside a small looping network by hand. The network repeats one step as many times as a maze needs. Trained the usual way, it solves none of the hard mazes. Written by hand, it solves every one. It keeps working on much bigger mazes. If you build small models, a failure may be about training, not size.
+
 ### Other commands
 
 | Command | What it does |
@@ -77,7 +81,7 @@ Three entries decide between first and last, so this is a hint and no proof. [Th
 - Nothing is sent yet: the digest is written to a folder.
 - One user, one machine, English only.
 - A new entry costs one question to the model: about 16 seconds in a rehearsal with other work on the server, so 150 questions took about 40 minutes.
-- The check of the spoken edition sees numbers and names. It does not see a right number at the wrong thing, or a wrong claim without either.
+- The checks of the spoken edition see numbers, names, length and copied words. They do not see an exaggeration: "cheap enough to tolerate none" was once said of a post that says its tolerance went "way down".
 - The limit on questions counts per run: a run that was cut off gets a new one when it starts again.
 - Votes are counted, but the topic weights do not learn from them yet.
 - The arXiv holidays are listed to the end of 2027.

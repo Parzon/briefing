@@ -25,4 +25,3 @@ phrases = [
   "keep the (first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth) one",
   "(that|this) [one] is worth a paper",
 ]
-repeatable = true

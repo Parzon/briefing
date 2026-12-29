@@ -85,3 +85,24 @@ def test_two_numbers_side_by_side_are_two_numbers():
 def test_other_scripts_and_odd_text():
     assert unknown_facts("The word नमस्ते is in it.", "नमस्ते") == []
     assert unknown_facts("⁵ ½ 😀", "") == []
+
+
+@pytest.mark.parametrize(
+    ("wording", "is_fine"),
+    [
+        ("About 55 percent worked.", True),
+        ("Nearly 60 percent worked.", True),
+        ("More than 50 percent worked.", False),  # 56 is, but the word promises a value close above
+        ("More than 55 percent worked.", True),
+        ("Nearly 50 percent worked.", False),
+        ("60 percent worked.", False),
+        ("About 30 percent worked.", False),
+        ("About half of them worked.", False),
+        ("About a quarter of them worked at first.", True),
+        ("A quarter of them worked at first.", False),
+        ("About 1,600 issues were read.", True),
+        ("Almost all 1,600 issues were read.", False),
+    ],
+)
+def test_a_rounded_number_needs_a_word_that_says_so(wording, is_fine):
+    assert (unknown_facts(wording, SOURCE) == []) is is_fine
