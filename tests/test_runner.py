@@ -157,7 +157,14 @@ def test_a_full_run_writes_the_day_folder(tmp_path):
     assert result == {"status": "written", "exit_code": 0, "folder": str(folder), "problems": []}
     assert sorted(p.name for p in folder.iterdir()) == ["digest.html", "digest.txt", "meta.json"]
     meta = json.loads((folder / "meta.json").read_text())
-    assert meta == {
+    first = meta["items"][0]
+    assert sorted(first) == ["reason", "score", "source", "summary", "title", "url"]
+    assert (first["title"], first["source"], first["score"]) == (
+        "Tiny Tutors",
+        "arxiv",
+        9.1,
+    )  # 9.0 plus a little for its popularity
+    assert {**meta, "items": [item["url"] for item in meta["items"]]} == {
         "date": "2026-12-28",
         "subject": "Briefing 2026-12-28: 2 items",
         "items": ["https://arxiv.org/abs/2612.11111", "https://tutor.example/"],
@@ -190,7 +197,7 @@ def test_one_failing_source_does_not_stop_the_others(tmp_path):
     assert result["problems"] == ["hn: error: ValueError"]
     meta = json.loads((tmp_path / "outbox" / "2026-12-28" / "meta.json").read_text())
     assert meta["sources"] == {"papers": 2, "hn": "error: ValueError", "blogs": {FEED: 1}}
-    assert meta["items"] == ["https://arxiv.org/abs/2612.11111"]
+    assert [item["url"] for item in meta["items"]] == ["https://arxiv.org/abs/2612.11111"]
 
 
 def test_when_every_source_is_down_nothing_is_written(tmp_path):
@@ -217,7 +224,11 @@ def test_model_errors_leave_items_unscored(tmp_path):
     w.model = flaky
     w.go(tmp_path)
     meta = json.loads((tmp_path / "outbox" / "2026-12-28" / "meta.json").read_text())
-    assert meta["items"] == ["https://tutor.example/"] and meta["scored"] == 1 and meta["unscored"] == 2
+    assert (
+        [item["url"] for item in meta["items"]] == ["https://tutor.example/"]
+        and meta["scored"] == 1
+        and meta["unscored"] == 2
+    )
 
 
 def test_a_folder_left_by_a_crashed_run_is_cleaned_up(tmp_path):

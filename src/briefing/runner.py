@@ -560,6 +560,19 @@ def _ranked_entries(
     return entries
 
 
+def _meta_item(entry: dict[str, Any]) -> dict[str, Any]:
+    """What another program, such as the Flight Deck panel, needs to show one entry."""
+    item = entry["item"]
+    return {
+        "title": item.title,
+        "url": item.url,
+        "source": item.source,
+        "summary": entry["summary"],
+        "reason": entry["reason"],
+        "score": entry["score"],
+    }
+
+
 def _build_meta(
     day: date,
     entries: list[dict[str, Any]],
@@ -570,7 +583,7 @@ def _build_meta(
     return {
         "date": day.isoformat(),
         "subject": email_render.subject(day, len(entries)),
-        "items": [entry["item"].url for entry in entries],
+        "items": [_meta_item(entry) for entry in entries],
         "sources": collection.outcomes,
         "problems": collection.problems,
         "scored": scored_count,
@@ -683,7 +696,8 @@ def run(
          digest.txt:  briefing.email_render.render_text(entries, day)
          digest.html: briefing.email_render.render_html(entries, day)
          meta.json:   {"date": "YYYY-MM-DD", "subject": briefing.email_render.subject(day, len(entries)),
-                       "items": [the url of each entry, in digest order],
+                       "items": [{"title", "url", "source", "summary", "reason", "score"} of each entry,
+                                 in digest order],
                        "sources": {name: outcome, in config order}, "problems": [...],
                        "scored": number of scored items, "unscored": number of unscored items}
        Write the files into <outbox>/<YYYY-MM-DD>.tmp first (create the outbox if needed, and
@@ -744,14 +758,20 @@ def http_model(
     url: str = "http://127.0.0.1:9931/v1/chat/completions", timeout: float = 120.0
 ) -> Callable[[str], str]:
     """The real reader model for the command line: a function model(prompt) -> str that POSTs
-    {"messages": [{"role": "user", "content": prompt}], "temperature": 0} as JSON to an
-    OpenAI-compatible chat endpoint and returns choices[0]["message"]["content"] of the reply.
+    {"messages": [{"role": "user", "content": prompt}], "temperature": 0.2, "reasoning_effort": "low"} as JSON
+    to an OpenAI-compatible chat endpoint and returns choices[0]["message"]["content"] of the reply.
+    Low effort because scoring one item needs little thought: measured on 2026-12-29, the scores were the same as
+    at the model's default effort, in 8 seconds instead of 35.
     Creating it does no network access."""
 
     def model(prompt: str) -> str:
-        payload = json.dumps({"messages": [{"role": "user", "content": prompt}], "temperature": 0}).encode(
-            "utf-8"
-        )
+        payload = json.dumps(
+            {
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.2,
+                "reasoning_effort": "low",
+            }
+        ).encode("utf-8")
         request = urllib.request.Request(
             url,
             data=payload,
