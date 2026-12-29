@@ -60,7 +60,7 @@ flowchart TB
   spoken --> facts & reader
   main --> config & web & lock & compare & scorecard
   compare --> evaluate & interests & rank
-  runner --> sources --> collect --> arxiv & hn & rss
+  runner --> sources --> collect --> arxiv & hn & rss & hf & openalex
   runner --> dedupe & shown & reader & replies & rank & store & reading_list & health & outbox
   outbox --> email_render
   sources --> ratelimit & store
@@ -73,8 +73,8 @@ flowchart TB
 
 | Module | One job | Pure? |
 |---|---|---|
-| `models` | The records `Item` and `Collection` | yes |
-| `arxiv`, `hn`, `rss` | Turn one source's answer into items | yes |
+| `models` | The records `Item`, `Collection` and `PaperFacts` | yes |
+| `arxiv`, `hn`, `rss`, `hf`, `openalex` | Turn one source's answer into items, `hf` also into facts about papers | yes |
 | `ratelimit` | Keep the agreed pause between requests, also between two processes | takes a clock and the store |
 | `collect` | Fetch from one source, store what is new | takes a fetcher |
 | `sources` | Ask every source, each once a day, and keep what became of it | takes fetchers |

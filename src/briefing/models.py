@@ -29,3 +29,16 @@ class Collection:
     new_items: int
     is_down: bool  # nothing could be fetched
     is_complete: bool  # nothing failed, so there is no reason to ask again on the same day
+
+
+@dataclass(frozen=True)
+class PaperFacts:
+    """What Hugging Face knows about a paper beside its text. Texts are "" when it knows nothing."""
+
+    arxiv_id: str
+    listed_on: date
+    votes: int = 0
+    code_url: str = ""
+    code_stars: int = 0
+    page_url: str = ""
+    media_url: str = ""  # a picture or film that the authors sent along

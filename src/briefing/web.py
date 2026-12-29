@@ -8,6 +8,8 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urljoin
 
+from briefing.ratelimit import SlowDownError
+
 MAX_BODY_BYTES = 10_000_000  # the largest of the five real answers had 0.15 MB on 2026-12-29
 MAX_FETCH_SECONDS = 120.0  # for one answer as a whole; `timeout` only limits the wait for the next piece
 CHUNK_BYTES = 65_536
@@ -47,12 +49,19 @@ def http_fetchers(
     as UTF-8; fetch_json also parses it as JSON. Creating them does no network access.
 
     An answer of more than `max_bytes` raises BodyTooLargeError as soon as the limit is passed, and one that takes
-    more than `max_seconds` raises BodyTooSlowError: a source that misbehaves costs itself, not the whole run."""
+    more than `max_seconds` raises BodyTooSlowError: a source that misbehaves costs itself, not the whole run.
+    The answers 429 and 503 raise SlowDownError with the pause that the server asks for."""
 
     def fetch_text(url: str) -> str:
         request = urllib.request.Request(url, headers={"User-Agent": "briefing/1"})
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return _read_body(response, max_bytes, max_seconds).decode("utf-8")
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return _read_body(response, max_bytes, max_seconds).decode("utf-8")
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 503):
+                raise
+            asked = error.headers.get("Retry-After", "")
+            raise SlowDownError(float(asked) if asked.isdigit() else None) from error
 
     def fetch_json(url: str) -> dict[str, Any]:
         return json.loads(fetch_text(url))

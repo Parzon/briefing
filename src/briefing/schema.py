@@ -80,7 +80,23 @@ def _once_per_day(connection: sqlite3.Connection) -> None:
     connection.execute("CREATE TABLE request_slots (service TEXT PRIMARY KEY, taken_at REAL NOT NULL)")
 
 
-STEPS: tuple[Callable[[sqlite3.Connection], None], ...] = (_december_2026, _once_per_day)
+def _papers(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        CREATE TABLE papers (
+            arxiv_id TEXT PRIMARY KEY,
+            listed_on TEXT NOT NULL,
+            votes INTEGER NOT NULL,
+            code_url TEXT NOT NULL,
+            code_stars INTEGER NOT NULL,
+            page_url TEXT NOT NULL,
+            media_url TEXT NOT NULL
+        )
+        """
+    )
+
+
+STEPS: tuple[Callable[[sqlite3.Connection], None], ...] = (_december_2026, _once_per_day, _papers)
 
 
 def upgrade(connection: sqlite3.Connection) -> None:

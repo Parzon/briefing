@@ -67,7 +67,7 @@ EXIT_PARTIAL = 3
 EXIT_ALREADY_WRITTEN = 4
 EXIT_BUSY = 5
 
-ARXIV_INTERVAL = 3.0  # seconds between two arXiv requests
+ARXIV_INTERVAL = 10.0  # seconds; arXiv asks for 3 and still answered "too many requests" at 4 on 2026-12-29
 
 
 def _window_bounds(day: date, days: int) -> tuple[datetime, datetime]:

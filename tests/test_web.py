@@ -8,12 +8,18 @@ from urllib.error import HTTPError, URLError
 import pytest
 from world import FEED, PAPERS, World, meta
 
+from briefing.ratelimit import SlowDownError
 from briefing.runner import EXIT_PARTIAL
 from briefing.web import RETRY_SECONDS, BodyTooLargeError, BodyTooSlowError, ModelServer, http_fetchers
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802 - the name is fixed by the library
+        if self.path == "/busy":
+            self.send_response(429)
+            self.send_header("Retry-After", "45")
+            self.end_headers()
+            return
         self.send_response(200)
         if self.path == "/exact":
             self.send_header("Content-Length", "1000")
@@ -153,3 +159,10 @@ def test_an_error_of_the_model_itself_is_not_repeated(model_server):
 def test_the_server_is_asked_for_the_name_of_its_model(model_server):
     server = ModelServer(f"http://127.0.0.1:{model_server.server_port}/v1/chat/completions")
     assert server.name() == "tiny"
+
+
+def test_a_server_that_asks_for_a_pause(server):
+    text = http_fetchers(5)["text"]
+    with pytest.raises(SlowDownError) as caught:
+        text(f"{server}/busy")
+    assert caught.value.retry_after_seconds == 45.0

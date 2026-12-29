@@ -239,7 +239,7 @@ def test_source_problems_in_order():
         "sources[1].name: must be a non-empty string",
         "sources[1].query: must be a non-empty string",
         "sources[2].name: must be a non-empty string",
-        "sources[2].type: must be one of arxiv, hn, rss",
+        "sources[2].type: must be one of arxiv, hn, rss, hf, openalex",
         "sources[3].feeds[1]: must start with http:// or https://",
         "sources[3].feeds[2]: must start with http:// or https://",
         "sources[3].feeds[3]: must start with http:// or https://",
@@ -405,7 +405,7 @@ def test_days_items_and_per_source_limits(tmp_path):
 def test_one_rate_limiter_for_all_arxiv_sources_and_hn_retries(tmp_path):
     w = World(broken={HN: [TimeoutError(), TimeoutError(), TimeoutError()]})
     result = go(tmp_path, w)
-    assert w.slept == [1.0, 2.0, 3.0]
+    assert w.slept == [1.0, 2.0, 10.0]
     assert result["exit_code"] == EXIT_PARTIAL and result["problems"] == ["voice: error: TimeoutError"]
     assert w.fetched == [ROBO, HN, HN, HN, AUDIO, F1, F2]
 
@@ -414,7 +414,7 @@ def test_hn_recovers_after_a_retry(tmp_path):
     w = World(broken={HN: [OSError("reset")]})
     result = go(tmp_path, w)
     assert result["exit_code"] == EXIT_OK and meta(tmp_path)["sources"]["voice"] == 3
-    assert w.slept == [1.0, 3.0]
+    assert w.slept == [1.0, 10.0]
 
 
 def test_a_failing_feed_is_a_problem_but_not_a_down_source(tmp_path):

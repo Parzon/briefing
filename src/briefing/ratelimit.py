@@ -5,6 +5,14 @@ from collections.abc import Callable
 from typing import Protocol
 
 
+class SlowDownError(OSError):
+    """A server said that it gets too many requests. `retry_after_seconds` is what it asked for, or None."""
+
+    def __init__(self, retry_after_seconds: float | None = None) -> None:
+        super().__init__("too many requests")
+        self.retry_after_seconds = retry_after_seconds
+
+
 class RateLimiter:
     """Keeps calls at least `min_interval` seconds apart.
 

@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from briefing.models import Collection
 
 HISTORY_DAYS = 45  # how far back a caller has to look; more than any limit below
-QUIET_LIMITS = {"arxiv": 2, "hn": 3, "rss": 14}  # days in a row without anything new, by source type
+QUIET_LIMITS = {"arxiv": 2, "hn": 3, "rss": 14, "hf": 4}  # days in a row without anything new, by source type
 DOWN_LIMIT = 3  # runs in a row in which nothing could be fetched
 
 # After 2027 the list must be continued. A holiday that is missing here is one quiet day, and one raises no alarm.
@@ -46,6 +46,8 @@ def quiet_warning(name: str, source_type: str, history: Sequence[Collection]) ->
     if down_days >= DOWN_LIMIT:
         return f"{name} could not be fetched in the last {down_days} runs."
 
+    if source_type not in QUIET_LIMITS:
+        return None  # the yearly list of openalex may stay the same for a month
     quiet_days = 0
     for collection in reversed(history):
         if collection.new_items > 0:

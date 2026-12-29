@@ -19,7 +19,7 @@ import math
 from pathlib import Path
 from typing import Any, TypeGuard
 
-SOURCE_TYPES = ("arxiv", "hn", "rss")
+SOURCE_TYPES = ("arxiv", "hn", "rss", "hf", "openalex")
 LIMITS = {"items": (10, 1, 100), "per_source": (3, 1, 100), "days": (1, 1, 30)}  # default, lowest, highest
 TOP_LEVEL_KEYS = ("sources", "topics", "weights", "limits", "reading_list", "speech")
 ARXIV_MAX_RESULTS = (50, 1, 2000)  # default, lowest, highest
@@ -114,6 +114,8 @@ def _validate_source_fields(
         return _validate_arxiv_fields(index, element)
     if source_type == "hn":
         return _validate_hn_fields(index, element)
+    if source_type in ("hf", "openalex"):
+        return [], set()
     return _validate_rss_fields(index, element)
 
 
@@ -130,7 +132,7 @@ def _validate_source(index: int, element: object, seen_names: set[str]) -> list[
         return problems
     source_type = element["type"]
     if source_type not in SOURCE_TYPES:
-        problems.append(f"sources[{index}].type: must be one of arxiv, hn, rss")
+        problems.append(f"sources[{index}].type: must be one of {', '.join(SOURCE_TYPES)}")
         return problems
     field_problems, extra_allowed = _validate_source_fields(index, element, source_type)
     problems.extend(field_problems)
@@ -253,7 +255,7 @@ def validate_config(data: object) -> list[str]:
            "sources[i].name: must be a non-empty string"; the same as the name of an earlier
            source -> "sources[i].name: duplicate";
          - "type": missing -> "sources[i].type: missing"; not one of SOURCE_TYPES ->
-           "sources[i].type: must be one of arxiv, hn, rss". When the type is missing or not
+           "sources[i].type: must be one of {', '.join(SOURCE_TYPES)}". When the type is missing or not
            valid, the rest of this list is skipped for this element;
          - type "arxiv": "categories" is required and must be a non-empty list of strings
            ("sources[i].categories: missing" or "sources[i].categories: must be a non-empty

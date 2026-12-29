@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime, timedelta
 
 from briefing import schema
-from briefing.models import Collection, Item
+from briefing.models import Collection, Item, PaperFacts
 from briefing.votes import ACTIONS, Vote
 
 
@@ -366,6 +366,30 @@ class Store:
             ),
         )
         self._conn.commit()
+
+    def keep_paper(self, facts: PaperFacts) -> None:
+        """Store what is known about a paper now, in place of what was known before."""
+        self._conn.execute(
+            "INSERT OR REPLACE INTO papers"
+            " (arxiv_id, listed_on, votes, code_url, code_stars, page_url, media_url) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                facts.arxiv_id,
+                facts.listed_on.isoformat(),
+                facts.votes,
+                facts.code_url,
+                facts.code_stars,
+                facts.page_url,
+                facts.media_url,
+            ),
+        )
+        self._conn.commit()
+
+    def papers(self) -> dict[str, PaperFacts]:
+        """Everything known about papers, by arXiv id."""
+        rows = self._conn.execute(
+            "SELECT arxiv_id, listed_on, votes, code_url, code_stars, page_url, media_url FROM papers"
+        ).fetchall()
+        return {row[0]: PaperFacts(row[0], date.fromisoformat(row[1]), *row[2:]) for row in rows}
 
     def take_slot(self, service: str, now: float, interval_seconds: float) -> float:
         """Give out the next free moment for a request to `service`, at least `interval_seconds` after the last one,

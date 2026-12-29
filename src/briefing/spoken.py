@@ -156,7 +156,13 @@ def _reading_paragraphs(reading: Sequence[dict[str, Any]]) -> list[str]:
 
 
 def _announcement(number: int, item: Item) -> str:
-    kind = {"arxiv": "a paper", "hn": "from Hacker News", "rss": "from the blogs"}.get(item.source, "")
+    kind = {
+        "arxiv": "a paper",
+        "hn": "from Hacker News",
+        "rss": "from the blogs",
+        "hf": "a paper",
+        "openalex": "a paper",
+    }.get(item.source, "")
     opening = f"Number {number}, {kind}" if kind else f"Number {number}"
     return f"{opening}: {short_title(item.title).rstrip('.')}."
 

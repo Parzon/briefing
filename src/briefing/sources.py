@@ -42,6 +42,7 @@ def _collect_arxiv_source(
     fetchers: dict[str, Callable[[str], Any]],
     limiter: Limiter,
     store: Store,
+    sleep: Callable[[float], None],
 ) -> SourceResult:
     try:
         outcome = collect.collect_arxiv(
@@ -50,6 +51,7 @@ def _collect_arxiv_source(
             limiter,
             store,
             max_results=source.get("max_results", ARXIV_MAX_RESULTS[0]),
+            sleep=sleep,
         )
     except Exception as exc:  # noqa: BLE001 - a failing arxiv source must not stop the other sources
         return _failed_source_result(source["name"], exc)
@@ -93,18 +95,45 @@ def _collect_rss_source(
     return SourceResult(outcome, problems, down)
 
 
+def _collect_paper_list(
+    source: dict[str, Any],
+    day: date,
+    fetchers: dict[str, Callable[[str], Any]],
+    store: Store,
+    sleep: Callable[[float], None],
+) -> SourceResult:
+    try:
+        if source["type"] == "hf":
+            outcome = collect.collect_hf(day, fetchers["json"], store, sleep=sleep)
+        else:
+            outcome = collect.collect_openalex(day, fetchers["json"], store)
+    except Exception as exc:  # noqa: BLE001 - a failing list must not stop the other sources
+        return _failed_source_result(source["name"], exc)
+    return SourceResult(outcome, [], False)
+
+
 def _ask_source(
     source: dict[str, Any],
+    day: date,
     fetchers: dict[str, Callable[[str], Any]],
     limiter: Limiter,
     store: Store,
     sleep: Callable[[float], None],
 ) -> SourceResult:
     if source["type"] == "arxiv":
-        return _collect_arxiv_source(source, fetchers, limiter, store)
+        return _collect_arxiv_source(source, fetchers, limiter, store, sleep)
     if source["type"] == "hn":
         return _collect_hn_source(source, fetchers, store, sleep)
+    if source["type"] in ("hf", "openalex"):
+        return _collect_paper_list(source, day, fetchers, store, sleep)
     return _collect_rss_source(source, fetchers, store)
+
+
+def _is_done_for_this_month(source: dict[str, Any], day: date, store: Store) -> bool:
+    """The list of the most cited papers moves slowly: one answer a month is enough."""
+    if source["type"] != "openalex":
+        return False
+    return any(kept.is_complete for kept in store.collections_until(day, source["name"], day.day - 1))
 
 
 def new_items(outcome: Outcome) -> int:
@@ -127,7 +156,8 @@ def collect_all(
     """Collect from every source in config order. A failing source never stops the others.
 
     Each source is marked in the store when it is through. A run that was cut off and started again on the same day
-    takes the kept outcome of a source where nothing failed, and asks only the others. With `again`, all are asked.
+    takes the kept outcome of a source where nothing failed, and asks only the others. A source of type openalex is
+    asked once a month. With `again`, all are asked.
     """
     result = CollectionResult({}, [], 0)
     for source in config["sources"]:
@@ -136,7 +166,10 @@ def collect_all(
         if kept is not None and kept.is_complete:
             result.outcomes[name] = kept.outcome
             continue
-        answer = _ask_source(source, fetchers, limiter, store, sleep)
+        if not again and _is_done_for_this_month(source, day, store):
+            result.outcomes[name] = 0
+            continue
+        answer = _ask_source(source, day, fetchers, limiter, store, sleep)
         store.keep_collection(
             Collection(
                 day=day,
