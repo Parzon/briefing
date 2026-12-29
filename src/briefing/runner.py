@@ -51,6 +51,7 @@ from typing import Any, TypeGuard
 from briefing import collect, dedupe, email_render, rank, reader
 from briefing.models import Item
 from briefing.ratelimit import RateLimiter
+from briefing.shown import shown_urls
 from briefing.store import Store
 
 EXIT_OK = 0
@@ -495,10 +496,10 @@ def _window_bounds(day: date, days: int) -> tuple[datetime, datetime]:
     return start, end
 
 
-def _day_items(store: Store, day: date, limits: dict[str, int]) -> list[Item]:
+def _day_items(store: Store, day: date, limits: dict[str, int], already_shown: set[str]) -> list[Item]:
     start, end = _window_bounds(day, limits["days"])
     items = [item for item in store.since(start) if item.published is not None and item.published < end]
-    return dedupe.dedupe(items)
+    return [item for item in dedupe.dedupe(items) if dedupe.canonical_url(item.url) not in already_shown]
 
 
 @dataclass
@@ -683,7 +684,8 @@ def run(
     3. If every source is down: write nothing, remove nothing, return status "failed".
     4. The day's items: store.since(start), keeping only items with published < end, where
        start is 00:00 UTC on day - (limits["days"] - 1) and end is 00:00 UTC on the day after
-       `day`; then briefing.dedupe.dedupe on them, keeping their order.
+       `day`; then briefing.dedupe.dedupe on them, keeping their order; then leave out what an
+       earlier digest in the outbox already showed (briefing.shown).
     5. For each remaining item, in that order, call model(briefing.reader.build_prompt(item, topics))
        and check the reply with briefing.reader.parse_reply(reply, topics). The item is SCORED
        when the reply is accepted, and unscored when it is rejected or the model raised any
@@ -722,7 +724,7 @@ def run(
         if config["sources"] and collection.down_count == len(config["sources"]):
             return _failed_result(collection.problems)
         limits = _limits_with_defaults(config)
-        items = _day_items(store, day, limits)
+        items = _day_items(store, day, limits, shown_urls(Path(outbox), day))
         scored_candidates, unscored = _score_items(items, config["topics"], model)
         entries = _ranked_entries(scored_candidates, config["weights"], limits)
         meta = _build_meta(day, entries, collection, len(scored_candidates), unscored)

@@ -47,7 +47,7 @@ Arrows point to what a module needs. `models` needs nothing.
 flowchart TB
   main["__main__"] --> runner
   runner --> collect --> arxiv & hn & rss
-  runner --> dedupe & reader & rank & store & email_render
+  runner --> dedupe & shown & reader & rank & store & email_render
   pipeline --> rank & reader
   stories --> cluster
   telegram_render & votes --> store
@@ -66,6 +66,7 @@ flowchart TB
 | `interests`, `rank`, `pipeline` | Score against the owner's interests, order, cap per source | yes |
 | `feedback`, `votes` | Turn thumbs into topic weights; read Telegram's updates | yes |
 | `evaluate` | Is one ranking better than another? | yes |
+| `shown` | What earlier digests already showed, read from the outbox | reads files |
 | `search`, `weekly` | Search the archive; the weekly report | yes |
 | `changes` | What changed on a watched page | yes |
 | `email_render`, `telegram_render` | Digest as email or Telegram messages, with outside text escaped | yes |

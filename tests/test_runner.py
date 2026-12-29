@@ -290,3 +290,14 @@ def test_command_line_config_error(tmp_path, capsys):
     assert code == 2 and out.out == ""
     assert out.err == "config error: sources[0].query: missing\n"
     assert not (tmp_path / "b.sqlite").exists() and not (tmp_path / "out").exists()
+
+
+def test_an_entry_of_an_earlier_digest_is_not_shown_or_scored_again(tmp_path):
+    earlier = tmp_path / "outbox" / "2026-12-27"
+    earlier.mkdir(parents=True)
+    (earlier / "meta.json").write_text('{"items": [{"url": "https://tutor.example/"}]}')
+    world = World()
+    world.go(tmp_path)
+    meta = json.loads((tmp_path / "outbox" / "2026-12-28" / "meta.json").read_text())
+    assert [item["url"] for item in meta["items"]] == ["https://arxiv.org/abs/2612.11111"]
+    assert len(world.prompts) == 2
