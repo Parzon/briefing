@@ -1,0 +1,672 @@
+[
+ {
+  "url": "https://github.com/MuhammadSadiyev/zllm",
+  "title": "zLLM: CPU, GPU and NVMe acceleration primitives for local LLMs (Apache-2.0",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.39766",
+  "title": "WebsiteBench: Can AI Agents Rebuild Websites Through Browser Exploration?",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.40978",
+  "title": "CPE: Certified Partial Execution for Consensus-Based Program Selection",
+  "grade": 1
+ },
+ {
+  "url": "https://doug.sh/research/do-agents-follow-skills/",
+  "title": "Asked to Break a Skill's Rule, Three Coding Agents Did Three Different Things",
+  "grade": 2
+ },
+ {
+  "url": "https://fct-npzfc2z2.tunn.rocks",
+  "title": "Show HN: Watch my agent factory ship project alive",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41245",
+  "title": "Reversing the Matthew Split in KV Retention",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41160",
+  "title": "Exploring Argumentative Knowledge in LLMs through Large-Scale Materialization",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.40769",
+  "title": "All Gates Green: What Automated Checks Catch and Miss in an LLM Engine for Early-Stage Product Innovation",
+  "grade": 1
+ },
+ {
+  "url": "https://github.com/jillesvangurp/local-rag",
+  "title": "Show HN: Local RAG – A self-hosted RSS reader with local LLM and MCP support",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41273",
+  "title": "Self-Evolving Agentic Verification of Driving VLAs via Action-Level Prior Corrections",
+  "grade": 0
+ },
+ {
+  "url": "https://github.com/luco-ship-it/pantheon-of-mind",
+  "title": "Show HN: Pantheon of Mind – $0 continual-learning sleep/memory for local LLMs",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41209",
+  "title": "AWKN-Mark: A Stage-Level Benchmark for Whole-Body Humanoid Loco-Manipulation with Real-to-Sim Validation",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41297",
+  "title": "A Polynomial-Time Proportional and Committee-Monotone Rule for Ranked Ballots with Ties and General Constraints",
+  "grade": 0
+ },
+ {
+  "url": "https://github.com/boristsr/buncha.ai",
+  "title": "Show HN: Buncha.ai – AI Router Built for Self-Hosted AI with Sharing",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.40448",
+  "title": "The Impact of the MIT + NO CLAUDE License",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41455",
+  "title": "WorldShop: Training-Free Scene Editing for Interactive World Models",
+  "grade": 1
+ },
+ {
+  "url": "https://simonwillison.net/2026/Dec/24/dbshare-town/",
+  "title": "Sharing SQLite databases with others on dbshare.town (Datasette Advent Day 24)",
+  "grade": 1
+ },
+ {
+  "url": "https://www.vexov.app/",
+  "title": "VeXov – Zero-login chip-to-130kW-rack, photonics, and local LLM sizer",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41423",
+  "title": "At the Edge of Medical Understanding: Benchmark for Prediction and Insight Generation on Anomalous Cases",
+  "grade": 0
+ },
+ {
+  "url": "https://huggingface.co/spaces/OpenEvals/local-llm-leaderboard",
+  "title": "Local LLM Leaderboard",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41211",
+  "title": "Who Promised What? Role Binding in Three-Bit Messages",
+  "grade": 0
+ },
+ {
+  "url": "https://sebastianraschka.com/blog/2026/three-great-local-llms-nemotron-cascade-qwen4-muse-glimmer.html",
+  "title": "Three Great Local LLMs: Nemotron Cascade, Qwen4, and Muse Glimmer 1.5",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41278",
+  "title": "RL4BEM: a Reinforcement Learning Framework for Building Energy Management",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41206",
+  "title": "Right Rows, Wrong Rule? Testing Text-to-SQL Filters by Recombining Observed Values",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41391",
+  "title": "CoreCalc: A Core Sequent Calculus Tool",
+  "grade": 1
+ },
+ {
+  "url": "https://simonwillison.net/2026/Dec/25/building-datasette-plugins/",
+  "title": "How I build and release Datasette plugins (Datasette Advent Day 25)",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2610.32578",
+  "title": "Lessons Outlive Their Failures: A Case Study of Rules for AI Coding Agents",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41368",
+  "title": "RSI-Galaxy: Evolve, Scale and Internalize Harness for General Agents",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41207",
+  "title": "Evolving Agent Expertise from Conversational Feedback",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.40155",
+  "title": "Operational Environment Boundary Testing for Infrastructure as Code",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.40406",
+  "title": "An Emulator Without Proprietary ROMs: Rebuilding the Firmware of the Commodore 64",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41090",
+  "title": "Do Critical Questions Improve Argument Evaluation? An Experimental Study",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41229",
+  "title": "Do LLM Reviewers Favor LLM-Rewritten Papers? Evidence from Neutral and Acceptance-Maximizing Rewrites",
+  "grade": 0
+ },
+ {
+  "url": "https://news.ycombinator.com/item?id=51084403",
+  "title": "Ask HN: How are you keeping your own apps up to date?",
+  "grade": 0
+ },
+ {
+  "url": "http://github.com/carbongotfound/hench",
+  "title": "Show HN: Hench, a crew of AI bots working with you",
+  "grade": 0
+ },
+ {
+  "url": "https://www.vimdaily.dev/",
+  "title": "Show HN: Vimdaily, practice Vim-motions daily",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41429",
+  "title": "Auditing LLM-as-a-Judge Biases in Decision Models",
+  "grade": 1
+ },
+ {
+  "url": "https://simonwillison.net/2026/Dec/23/datasette-edit/",
+  "title": "Datasette Edit (Datasette Advent Day 23)",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.39703",
+  "title": "EditRL: Adapting Coding Agents to Proprietary Code with Static Analysis and Execution Feedback",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41123",
+  "title": "Role-aware clinical question answering using Large Language Models in Intensive Care: Dataset Development and Experimental Evaluation",
+  "grade": 0
+ },
+ {
+  "url": "https://news.ycombinator.com/item?id=51050148",
+  "title": "Askx – All your LLM subscription in a single Customizable AI Harness",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41197",
+  "title": "Silicon Politics: Predicting the Referendum Votes of Swiss Parliamentarians and Voters from Their Posts",
+  "grade": 0
+ },
+ {
+  "url": "https://github.com/frizzoot/Scuro",
+  "title": "Show HN: Scuro – A lightweight, security-focused MicroVM engine for Linux",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41119",
+  "title": "Post-hoc Pareto selection of trees for fairness-aware random forests",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.39844",
+  "title": "DiffScope: Differential Testing of Overeager Behavior in Coding-Agent Harnesses",
+  "grade": 2
+ },
+ {
+  "url": "https://mkagenius.com/writing/learnings-after-43b-tokens-use/",
+  "title": "Analyzing 43B tokens of my own coding agents logs",
+  "grade": 2
+ },
+ {
+  "url": "https://simonwillison.net/2026/Dec/25/pelican-brass-band/",
+  "title": "Pelican brass band Christmas carols",
+  "grade": 0
+ },
+ {
+  "url": "https://simonwillison.net/2026/Dec/27/endings-and-beginnings/",
+  "title": "Endings and Beginnings",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.40537",
+  "title": "Spec Decay in OpenSpec: An Empirical Study of Spec-Code Contradictions",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41317",
+  "title": "When Can a Disconnected Agent Act? Budgeted Policy Leases and Safe Abstention Under Stale State",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.40396",
+  "title": "Compare the Effects, Not the Run: Typed-Effect Metamorphic Testing for LLM-Agent Prompt Injection",
+  "grade": 1
+ },
+ {
+  "url": "https://blog.github.com/changelog/2026-12-23-secret-scanning-adds-crowdstrike-and-godaddy-detectors/",
+  "title": "Secret scanning adds CrowdStrike and GoDaddy detectors",
+  "grade": 0
+ },
+ {
+  "url": "https://github.com/gonnafaraway/pi-go",
+  "title": "Pi-go – Ported the Pi coding agent to Go",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41332",
+  "title": "CADFlow: Evaluating Multimodal Agents on Productivity Tasks via Professional CAD Workflows",
+  "grade": 0
+ },
+ {
+  "url": "https://news.ycombinator.com/item?id=51081027",
+  "title": "Ask HN: What does your local LLM setup look like?",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41432",
+  "title": "Looped Weight-Space Programming: LLM-Written Transformers for Long Algorithmic Reasoning",
+  "grade": 0
+ },
+ {
+  "url": "https://kellerai.io/resources/coding-agents-haskell",
+  "title": "Agents leave me wondering what code will do. Haskell solved it 20 years ago",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41227",
+  "title": "Parrot: Pareto-Guided Search for Compositional Perturbation Testing of Deep Learning Systems",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41198",
+  "title": "Safely Optimal: Pure Exploration in Bandits with Unknown Linear Constraints",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.40020",
+  "title": "MEM-GEPA: Experience-Driven Evolution of LLM-Based Agents through Mutation Memory",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41447",
+  "title": "Strongly Language-Centric Causal World Models",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41181",
+  "title": "When Should Robot-Use Agents Forget?",
+  "grade": 0
+ },
+ {
+  "url": "https://simonwillison.net/2026/Dec/25/datasette-sparklines/",
+  "title": "datasette-sparklines 0.1",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41276",
+  "title": "Audit Starvation: When Budget-Constrained Oversight of LLM Agents Neglects Violation Types, and What Fixes It",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41397",
+  "title": "Cross-Carrier Composition Attacks: A Novel Attack Surface in Pluggable LLM Agent Harnesses",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41334",
+  "title": "NumericBridge: Mitigating Numerical Discrepancies in Existing GPU and NPU Stacks at Scale",
+  "grade": 1
+ },
+ {
+  "url": "https://burnguard.app.workbuddy.host/?sharecode=CNLQQWJQRL",
+  "title": "BurnGuard – a local circuit breaker for runaway AI coding agent spend",
+  "grade": 1
+ },
+ {
+  "url": "https://github.com/frostime/pi-vscode-ui",
+  "title": "FrostPi – Visual VSCode for Pi Coding Agent, built around the Pi you use",
+  "grade": 1
+ },
+ {
+  "url": "https://battle.anakos.net/",
+  "title": "Show HN: King of the hill for coding agents, on puzzles agents wrote",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41219",
+  "title": "MIF-Diag: LLM-based metric-log fusion for metrics-insufficient fault diagnosis in big-data platforms",
+  "grade": 1
+ },
+ {
+  "url": "https://ankacloud.moelove.info/",
+  "title": "Show HN: AnkaCloud – Self-hosted coding agent with memory across sandboxes",
+  "grade": 1
+ },
+ {
+  "url": "https://github.com/sim-museum/serious-games-week",
+  "title": "Show HN: Serious Games Week – poker, chess, Go, bridge, Ultimate, racing, flight",
+  "grade": 0
+ },
+ {
+  "url": "https://github.com/NeuralNoble/truearrow",
+  "title": "Show HN: Truearrow Code-verified architecture diagrams for coding agents",
+  "grade": 2
+ },
+ {
+  "url": "https://simonwillison.net/2026/Dec/26/sholto-douglas/",
+  "title": "Quoting Sholto Douglas, Anthropic",
+  "grade": 1
+ },
+ {
+  "url": "https://blog.github.com/changelog/2026-12-26-secret-scanning-adds-anthropic-and-baseten-detectors/",
+  "title": "Secret scanning adds Anthropic and Baseten detectors",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41435",
+  "title": "Ramulus: A Multi-Agent System for Sustained Research, from First Idea to Closure",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41238",
+  "title": "Drift Is Easy, Parsing Is Hard: Diagnosing and Fixing Instruction Following Under Code-Switching",
+  "grade": 0
+ },
+ {
+  "url": "https://chord.xerus.ai",
+  "title": "Show HN: Multiplayer ADE for Teams Alignment",
+  "grade": 1
+ },
+ {
+  "url": "https://github.com/vahmoh/Veda",
+  "title": "Veda 0.2.0 Runs Local LLM, TTS, and STT",
+  "grade": 1
+ },
+ {
+  "url": "https://github.com/krotname/dsh-opencode-go-usage",
+  "title": "Show HN: Provider Usage – AI Quotas and GPU Health for DeepSeek Harness",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41316",
+  "title": "Scalable Deterministic and Agentic Investigation of FAERS Pharmacovigilance Safety Signals in Hematologic Cancers",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41338",
+  "title": "CDLM-Solver: Continuous Diffusion Language Models Can Generate One Thousand Tokens in 16 Steps",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41298",
+  "title": "Leveraging Generative Uncertainty Modeling for Distributionally Robust Offline Reinforcement Learning",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41080",
+  "title": "Clarification Timing under a Fixed Search Budget",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41014",
+  "title": "Which Repairs Would Have Failed? Partial Identification of Watermark Effects in Coding Agents",
+  "grade": 1
+ },
+ {
+  "url": "https://stylus.dev/",
+  "title": "Show HN: Stylus – agentic vector graphics editor",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41096",
+  "title": "The Last Line of Code! Reconstituting the Role of Software Engineers in Agentic Coding",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41246",
+  "title": "Dual-Contrastive Sparse Autoencoders Reveal Features of Musical Interpretation",
+  "grade": 0
+ },
+ {
+  "url": "https://github.com/lunox-work/vibegarden",
+  "title": "Show HN: Visualize the changes your agent made",
+  "grade": 2
+ },
+ {
+  "url": "https://apps.apple.com/at/app/atlas-library/id6849308820",
+  "title": "Show HN: Atlas: on-device Wikipedia and on-device AI",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41137",
+  "title": "Shared Sparse Semantic IDs for Autoregressive and Parallel Generative Recommendation",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41292",
+  "title": "Beyond target-score optimization: safety-gated recursive self-improvement of clinical AI agents",
+  "grade": 0
+ },
+ {
+  "url": "https://simonwillison.net/2026/Dec/27/hn-51072289/",
+  "title": "You Can't Force People to Fix Things: An Interview with Colin Percival",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41139",
+  "title": "Deslopper",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41156",
+  "title": "Spatial World Model: Spatially Structured Latent Dynamics and Planning",
+  "grade": 0
+ },
+ {
+  "url": "https://github.com/robmusial/mkfreebase",
+  "title": "Show HN: Mkfreebase. FreeBSD's userland for amd64/ARM64 Linux, macOS, BSD",
+  "grade": 0
+ },
+ {
+  "url": "https://news.ycombinator.com/item?id=51089830",
+  "title": "Rant HN: The company that's coming for your car",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41408",
+  "title": "Finite Groups have no Nontrivial Periodic Automorphism Towers",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41323",
+  "title": "eCREAM-medCorpus-v1.1, a freely accessible dataset of 9.3 million clinical notes from emergency departments of five Italian hospitals",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41437",
+  "title": "RUA-R1: Scaling Reinforcement Learning across Heterogeneous Simulators for Robot-Use Agents",
+  "grade": 0
+ },
+ {
+  "url": "https://simonwillison.net/2026/Dec/23/boris-cherny/",
+  "title": "Quoting Boris Cherny",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41291",
+  "title": "3DGameAgentBench: Evaluating Coding Agents under Changing Game Requirements",
+  "grade": 2
+ },
+ {
+  "url": "https://blog.github.com/changelog/2026-12-24-automations-cron-trigger-and-more-in-copilot-for-jetbrains/",
+  "title": "Automations cron trigger and more in Copilot for JetBrains",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.40337",
+  "title": "Expecto: Extracting Formal Specifications from Natural Language Description for Trustworthy Oracles",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41259",
+  "title": "SocietyFold: Adaptive Multi-Scale Simulation with a Social World Model",
+  "grade": 0
+ },
+ {
+  "url": "https://news.ycombinator.com/item?id=51085767",
+  "title": "Ask HN: Why is UI/UX still awful for most major apps/websites?",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41307",
+  "title": "Fisher-Informed Neural Operators for PDE-Constrained Inversion",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41318",
+  "title": "A Progressively Compensated Linear Indexer for Sparse Attention",
+  "grade": 1
+ },
+ {
+  "url": "https://news.ycombinator.com/item?id=51052232",
+  "title": "Ask HN: Why Is Claude \"Lazy\"?",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41428",
+  "title": "MO-GEPA: Pareto-Aware Multi-Objective Search in Reflective Text Evolution",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41143",
+  "title": "Good Readers Can Be Poor Writers: KV Cache Reuse in Looped Language Models",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.39680",
+  "title": "Counting Deleted Prebid.js Plugins as Gone Misreads Their Survival",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.40696",
+  "title": "Triangulating SAST False Positives and Rule Defects through Semantic Consistency Checking",
+  "grade": 1
+ },
+ {
+  "url": "https://simonwillison.net/2026/Dec/27/git-repos-static/",
+  "title": "Publishing Git repos with a static site generator",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.39567",
+  "title": "Vibe-It: Tracking AI Code Contributions and Developer Decisions across Revisions",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41392",
+  "title": "Waterproof River: An AI Tutor for Waterproof",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.39115",
+  "title": "Judging the Work and the Measure: How Capstone Project Teams Reason with Productivity Data",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41154",
+  "title": "GeoMo: Geometry Is Enough for Camera-Motion Recognition",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.39463",
+  "title": "How Safe Is Your Terraform Pipeline? A Study of CI/CD Gating Practices in Public GitHub Workflows",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41283",
+  "title": "HyLin: Modality-Aware Hybrid Attention for Efficient Long-Context Vision-Language Models",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.39207",
+  "title": "Coding Agents Can Write Code. Can They Delete It?",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41241",
+  "title": "DuetQ: Jointly Optimizing Codebooks and Assignments for Low-Bit Post-Training Quantization",
+  "grade": 2
+ },
+ {
+  "url": "https://github.com/Dmytroportianka/local-ai-toolkit",
+  "title": "Show HN: Ailearn – my coding agent writes lessons, I have to pass them",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41301",
+  "title": "MurdokuBench: Interactive Multimodal Reasoning with Verifiable Solutions",
+  "grade": 0
+ },
+ {
+  "url": "https://github.com/yeufonic/yeufonic",
+  "title": "Show HN: Yeufonic – Local AI music studio with an editable score (YuE2)",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41344",
+  "title": "DemenCare: Caregiver-Centric Metrics and Pilot Evaluation for Informal Dementia Caregiver Support",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41320",
+  "title": "Patch-Conditioned Regression Recovery from Partial Success in Coding Agents",
+  "grade": 2
+ },
+ {
+  "url": "https://github.com/satmihir/re-agent",
+  "title": "Re: Agent – fast Rust coding agent and library for swarms",
+  "grade": 1
+ },
+ {
+  "url": "https://github.com/Jybzer/can-i-run-llm",
+  "title": "Can-I-Run-This-LLM: Physics-based local LLM VRAM and bandwidth matrix",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41450",
+  "title": "RSIBench: Can AI Agents Improve Their Own Harnesses?",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.40263",
+  "title": "Don't Trust, Certify: Neuro-Symbolic Triage of Quantum-Vulnerable Cryptography",
+  "grade": 1
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41454",
+  "title": "WAM Beats VLA on Most Tasks in a Controlled Comparison",
+  "grade": 0
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41217",
+  "title": "What You Don't See Is What You Run: A Security Analysis of Ephemeral Software in AI Coding Agents",
+  "grade": 2
+ },
+ {
+  "url": "https://arxiv.org/abs/2612.41406",
+  "title": "Memory in the Last Place: Stored Records for Coding Agents with a Bounded Net Loss",
+  "grade": 2
+ }
+]

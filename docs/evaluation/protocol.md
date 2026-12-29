@@ -17,3 +17,6 @@ Written on 2026-12-29 before any entry was read for labelling and before any sco
 - **Also reported:** the same with grade 1 and 2 as right; with the live limit of 4 per source; nDCG at 10; the model
   without the points bonus; the share of grade 2 in the pool, which is what picking at random gives.
 - **Entries whose model answer is refused** stay in the pool with no score, as in the live digest.
+
+**Known leak.** One entry of the pool, "Memory in the Last Place", is the example in the README, printed there with its
+model score. The labeller had read it. It is the only score that was seen before the labels were committed.
