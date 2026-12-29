@@ -183,7 +183,9 @@ def go(tmp_path, world, data=None, force=False, day=DAY):
 
 
 def meta(tmp_path, day="2027-01-04"):
-    return json.loads((tmp_path / "box" / day / "meta.json").read_text())
+    """meta.json with each item reduced to its url, which is what most tests compare."""
+    data = json.loads((tmp_path / "box" / day / "meta.json").read_text())
+    return {**data, "items": [item["url"] for item in data["items"]]}
 
 
 # ---------- config ----------
