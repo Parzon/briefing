@@ -305,11 +305,11 @@ class Store:
         rows = self._collections("day = ? AND source = ?", (day.isoformat(), source))
         return rows[0] if rows else None
 
-    def collections_before(self, day: date, source: str, days: int) -> list[Collection]:
-        """What the source brought in the `days` days before `day`, oldest first. Days without a run are absent."""
+    def collections_until(self, day: date, source: str, days: int) -> list[Collection]:
+        """What the source brought on `day` and the `days` days before it, oldest first. Days without a run are absent."""
         first = day - timedelta(days=days)
         return self._collections(
-            "day >= ? AND day < ? AND source = ?", (first.isoformat(), day.isoformat(), source)
+            "day >= ? AND day <= ? AND source = ?", (first.isoformat(), day.isoformat(), source)
         )
 
     def _collections(self, where: str, values: tuple[str, ...]) -> list[Collection]:

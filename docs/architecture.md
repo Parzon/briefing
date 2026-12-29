@@ -48,7 +48,8 @@ flowchart TB
   main["__main__"] --> runner
   main --> config & web & lock
   runner --> sources --> collect --> arxiv & hn & rss
-  runner --> dedupe & shown & reader & replies & rank & store & email_render
+  runner --> dedupe & shown & reader & replies & rank & store & reading_list & health & outbox
+  outbox --> email_render
   sources --> ratelimit & store
   pipeline --> rank & reader
   stories --> cluster
@@ -74,6 +75,9 @@ flowchart TB
 | `feedback`, `votes` | Turn thumbs into topic weights; read Telegram's updates | yes |
 | `evaluate` | Is one ranking better than another? | yes |
 | `shown` | What earlier digests already showed, read from the outbox | reads files |
+| `reading_list` | What the owner sent from the phone, checked line by line | reads a file |
+| `health` | Has a source gone quiet, judged by its announcement days? | yes |
+| `outbox` | Write a finished day, whole or not at all | writes files |
 | `search`, `weekly` | Search the archive; the weekly report | yes |
 | `changes` | What changed on a watched page | yes |
 | `text` | Untrusted text as one tidy, bounded line; links that may be followed | yes |

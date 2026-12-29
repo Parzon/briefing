@@ -7,7 +7,11 @@ A config file is a JSON object like this one:
                  {"name": "blogs", "type": "rss", "feeds": ["https://lab.example/feed.xml"]}],
      "topics": ["small models", "tutoring"],
      "weights": {"small models": 2, "tutoring": 1},
-     "limits": {"items": 10, "per_source": 3, "days": 1}}
+     "limits": {"items": 10, "per_source": 3, "days": 1},
+     "reading_list": "~/apps/home-inbox/reading-list.jsonl",
+     "speech": {"command": ["cpu-voice", "speak"]}}
+
+Without "reading_list" there is no such section, and without "speech" there is no spoken edition.
 """
 
 import json
@@ -17,6 +21,7 @@ from typing import Any, TypeGuard
 
 SOURCE_TYPES = ("arxiv", "hn", "rss")
 LIMITS = {"items": (10, 1, 100), "per_source": (3, 1, 100), "days": (1, 1, 30)}  # default, lowest, highest
+TOP_LEVEL_KEYS = ("sources", "topics", "weights", "limits", "reading_list", "speech")
 ARXIV_MAX_RESULTS = (50, 1, 2000)  # default, lowest, highest
 
 
@@ -204,9 +209,29 @@ def _validate_limits(data: dict[str, Any]) -> list[str]:
 
 
 def _validate_top_level_keys(data: dict[str, Any]) -> list[str]:
-    return [
-        f"{key}: unknown key" for key in sorted(data) if key not in ("sources", "topics", "weights", "limits")
-    ]
+    return [f"{key}: unknown key" for key in sorted(data) if key not in TOP_LEVEL_KEYS]
+
+
+def _validate_reading_list(data: dict[str, Any]) -> list[str]:
+    if "reading_list" not in data:
+        return []
+    value = data["reading_list"]
+    if not _is_non_empty_string(value) or not value.startswith(("/", "~/")):
+        return ['reading_list: must be a path that starts with "/" or "~/"']
+    return []
+
+
+def _validate_speech(data: dict[str, Any]) -> list[str]:
+    if "speech" not in data:
+        return []
+    speech = data["speech"]
+    if not isinstance(speech, dict):
+        return ["speech: must be an object"]
+    problems = []
+    if not _is_non_empty_string_list(speech.get("command")):
+        problems.append("speech.command: must be a non-empty list of strings")
+    problems.extend(f"speech.{key}: unknown key" for key in sorted(speech) if key != "command")
+    return problems
 
 
 def validate_config(data: object) -> list[str]:
@@ -259,8 +284,11 @@ def validate_config(data: object) -> list[str]:
        "limits.<key>: must be an integer from <lowest> to <highest>"
        (e.g. "limits.days: must be an integer from 1 to 30"); then every other key, in
        alphabetical order: "limits.<key>: unknown key".
-    5. Every top-level key other than sources, topics, weights and limits, in alphabetical
-       order: "<key>: unknown key".
+    5. "reading_list" (optional): 'reading_list: must be a path that starts with "/" or "~/"'.
+    6. "speech" (optional). Not a dict: "speech: must be an object". Otherwise "command" is required:
+       "speech.command: must be a non-empty list of strings"; then every other key, in alphabetical
+       order: "speech.<key>: unknown key".
+    7. Every top-level key other than those in TOP_LEVEL_KEYS, in alphabetical order: "<key>: unknown key".
     """
     if not isinstance(data, dict):
         return ["config: must be an object"]
@@ -271,6 +299,8 @@ def validate_config(data: object) -> list[str]:
     problems.extend(topic_problems)
     problems.extend(_validate_weights(data, topics_had_problem))
     problems.extend(_validate_limits(data))
+    problems.extend(_validate_reading_list(data))
+    problems.extend(_validate_speech(data))
     problems.extend(_validate_top_level_keys(data))
     return problems
 
