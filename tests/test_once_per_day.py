@@ -67,6 +67,34 @@ def test_changed_weights_do_not_ask_again(tmp_path):
     assert world.asked == []
 
 
+def test_another_model_is_asked_for_itself_and_each_keeps_its_answers(tmp_path):
+    world = World()
+    world.run(tmp_path)
+    assert meta(tmp_path)["model"] == "first model"
+    world.asked.clear()
+
+    world.model_name = "second model"
+    world.run(tmp_path, force=True)
+    assert sorted(world.asked) == ["Alpha", "Beta", "Gamma"]
+    assert meta(tmp_path)["model"] == "second model"
+    world.asked.clear()
+
+    world.model_name = "first model"
+    world.run(tmp_path, force=True)
+    assert world.asked == []
+
+
+def test_a_model_that_is_away_does_not_cost_the_kept_scores(tmp_path):
+    world = World()
+    world.run(tmp_path)
+    world.asked.clear()
+    world.model_name = ConnectionRefusedError()
+    world.run(tmp_path, force=True)
+    assert world.asked == []
+    assert meta(tmp_path)["scored"] == 3
+    assert meta(tmp_path)["model"] is None
+
+
 def test_refused_answers_and_model_errors_are_asked_again(tmp_path):
     world = World()
     world.replies = {"Alpha": "no json", "Beta": TimeoutError("busy")}

@@ -9,7 +9,7 @@ import pytest
 from world import FEED, PAPERS, World, meta
 
 from briefing.runner import EXIT_PARTIAL
-from briefing.web import RETRY_SECONDS, BodyTooLargeError, BodyTooSlowError, http_fetchers, http_model
+from briefing.web import RETRY_SECONDS, BodyTooLargeError, BodyTooSlowError, ModelServer, http_fetchers
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -96,6 +96,11 @@ class ModelHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_GET(self):  # noqa: N802 - the name is fixed by the library
+        self.send_response(200 if self.path == "/v1/models" else 404)
+        self.end_headers()
+        self.wfile.write(b'{"data": [{"id": "tiny"}]}')
+
     def log_message(self, *args):
         pass
 
@@ -113,7 +118,7 @@ def model_server():
 def test_a_model_that_is_away_for_a_while_is_waited_for(model_server):
     model_server.codes = [503, 503]
     slept = []
-    model = http_model(f"http://127.0.0.1:{model_server.server_port}/", timeout=5, sleep=slept.append)
+    model = ModelServer(f"http://127.0.0.1:{model_server.server_port}/", timeout=5, sleep=slept.append).answer
     assert model("x") == "hello"
     assert slept == [RETRY_SECONDS] * 2
 
@@ -122,7 +127,7 @@ def test_the_patience_is_for_all_questions_together(model_server):
     model_server.codes = [503] * 50
     slept = []
     url = f"http://127.0.0.1:{model_server.server_port}/"
-    model = http_model(url, timeout=5, patience_seconds=3 * RETRY_SECONDS, sleep=slept.append)
+    model = ModelServer(url, timeout=5, patience_seconds=3 * RETRY_SECONDS, sleep=slept.append).answer
     for _ in range(4):
         with pytest.raises(HTTPError):
             model("x")
@@ -133,9 +138,8 @@ def test_a_model_that_is_not_there_ends_the_wait(model_server):
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
-    model = http_model(
-        f"http://127.0.0.1:{port}/", patience_seconds=RETRY_SECONDS, sleep=lambda seconds: None
-    )
+    url = f"http://127.0.0.1:{port}/"
+    model = ModelServer(url, patience_seconds=RETRY_SECONDS, sleep=lambda seconds: None).answer
     with pytest.raises(URLError):
         model("x")
 
@@ -143,4 +147,9 @@ def test_a_model_that_is_not_there_ends_the_wait(model_server):
 def test_an_error_of_the_model_itself_is_not_repeated(model_server):
     model_server.codes = [500]
     with pytest.raises(HTTPError):
-        http_model(f"http://127.0.0.1:{model_server.server_port}/", timeout=5, sleep=pytest.fail)("x")
+        ModelServer(f"http://127.0.0.1:{model_server.server_port}/", timeout=5, sleep=pytest.fail).answer("x")
+
+
+def test_the_server_is_asked_for_the_name_of_its_model(model_server):
+    server = ModelServer(f"http://127.0.0.1:{model_server.server_port}/v1/chat/completions")
+    assert server.name() == "tiny"

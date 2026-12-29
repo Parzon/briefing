@@ -299,18 +299,21 @@ class Store:
             self._conn.rollback()
             raise
 
-    def reply(self, item_id: int, prompt_hash: str) -> str | None:
-        """What the model answered about this item to the prompt with this hash, or None."""
+    def reply(self, item_id: int, prompt_hash: str, model: str | None = None) -> str | None:
+        """What this model answered about this item to the prompt with this hash, or None. Without a model, the last
+        answer that any of them gave."""
         row = self._conn.execute(
-            "SELECT reply FROM replies WHERE item_id = ? AND prompt_hash = ?", (item_id, prompt_hash)
+            "SELECT reply FROM replies WHERE item_id = ? AND prompt_hash = ? AND (? IS NULL OR model = ?)"
+            " ORDER BY rowid DESC LIMIT 1",
+            (item_id, prompt_hash, model, model),
         ).fetchone()
         return row[0] if row is not None else None
 
-    def keep_reply(self, item_id: int, prompt_hash: str, reply: str) -> None:
-        """Remember an answer of the model. A later answer to the same prompt replaces it."""
+    def keep_reply(self, item_id: int, prompt_hash: str, model: str, reply: str) -> None:
+        """Remember an answer of a model. A later answer of the same model to the same prompt replaces it."""
         self._conn.execute(
-            "INSERT OR REPLACE INTO replies (item_id, prompt_hash, reply) VALUES (?, ?, ?)",
-            (item_id, prompt_hash, reply),
+            "INSERT OR REPLACE INTO replies (item_id, prompt_hash, model, reply) VALUES (?, ?, ?, ?)",
+            (item_id, prompt_hash, model, reply),
         )
         self._conn.commit()
 

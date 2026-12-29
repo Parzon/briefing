@@ -18,8 +18,9 @@ from briefing.email_render import render_html, render_text
 from briefing.lock import BusyError, only_one
 from briefing.models import Item
 from briefing.pipeline import build_digest
-from briefing.replies import ask_once
+from briefing.replies import Model, ask_once
 from briefing.store import Store
+from briefing.web import ModelServer
 
 
 def _parse_date(value: str) -> date:
@@ -75,9 +76,16 @@ def _build_parser() -> argparse.ArgumentParser:
 @dataclass(frozen=True)
 class _RunDependencies:
     fetchers: dict[str, Callable[[str], Any]]
-    model: Callable[[str], str]
+    model: Model
     sleep: Callable[[float], None]
     clock: Callable[[], float]
+
+
+def _named_model(answer: Callable[[str], str] | None) -> Model:
+    if answer is not None:
+        return Model(answer, lambda: "given")
+    server = ModelServer()
+    return Model(server.answer, server.name)
 
 
 def _resolve_run_dependencies(
@@ -88,7 +96,7 @@ def _resolve_run_dependencies(
 ) -> _RunDependencies:
     return _RunDependencies(
         fetchers=fetchers if fetchers is not None else _runner.http_fetchers(),
-        model=model if model is not None else _runner.http_model(),
+        model=_named_model(model),
         sleep=sleep if sleep is not None else _time_module.sleep,
         clock=clock if clock is not None else _time_module.time,
     )
@@ -139,7 +147,8 @@ def _locked_run(args: argparse.Namespace, config: dict[str, Any], dependencies: 
         db_path=args.db,
         outbox=args.outbox,
         fetchers=dependencies.fetchers,
-        model=dependencies.model,
+        model=dependencies.model.answer,
+        model_name=dependencies.model.name,
         force=args.force,
         sleep=dependencies.sleep,
         clock=dependencies.clock,
@@ -150,9 +159,7 @@ def _locked_run(args: argparse.Namespace, config: dict[str, Any], dependencies: 
     return _speak(args, config, dependencies.model, result)
 
 
-def _speak(
-    args: argparse.Namespace, config: dict[str, Any], model: Callable[[str], str], result: dict[str, Any]
-) -> int:
+def _speak(args: argparse.Namespace, config: dict[str, Any], model: Model, result: dict[str, Any]) -> int:
     store = Store(args.db)
     try:
         edition = make_edition(Path(result["folder"]), args.date, store, model, config["speech"]["command"])
@@ -220,7 +227,7 @@ def _scorecard_command(args: argparse.Namespace) -> int:
     return 0
 
 
-def _compare_command(args: argparse.Namespace, model: Callable[[str], str]) -> int:
+def _compare_command(args: argparse.Namespace, model: Model) -> int:
     """Ask the model about every labelled entry it has not judged yet, then compare. Cut off, it goes on from there."""
     config = _runner.load_config(args.config)
     labels = compare.read_labels(Path(args.labels))
@@ -279,7 +286,7 @@ def main(
     if args.command == "agent":
         return _agent_command(args)
     if args.command == "compare":
-        return _compare_command(args, model if model is not None else _runner.http_model())
+        return _compare_command(args, _named_model(model))
     return _digest_command(args)
 
 

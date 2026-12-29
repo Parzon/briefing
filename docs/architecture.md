@@ -117,12 +117,12 @@ flowchart TB
 | Stage | Done once per | The mark |
 |---|---|---|
 | Collect | day and source | a row in `collections`, only when nothing of the source failed |
-| Score, word for the ear | entry and exact question | a row in `replies`; the key is a hash of the whole prompt, so other topics or another wording ask again |
+| Score, word for the ear | entry, exact question and model | a row in `replies`; the key has a hash of the whole prompt and the model's name, so other topics, another wording or another model ask again |
 | Write the digest | day | the folder `outbox/DATE` with its `meta.json`, written as `DATE.tmp`, flushed, then renamed |
 | Show a reading list entry | entry | its id in the `meta.json` of the digest that showed it |
 | Script, sound | day | `spoken.txt`, `spoken.wav`, each renamed into place when whole |
 
-`--force` collects and writes the day again. It never asks the model again.
+`--force` collects and writes the day again. It does not ask the same model the same question again.
 
 **One item through the voice.** `spoken.build_prompt` asks for two or three sentences. `spoken.check_wording` refuses links, symbols and wrong lengths, and `facts.unknown_facts` refuses every number and every name that is not in the entry. After a refusal the entry is announced with its title and, if it passes the same check, the summary of the digest. Entries with almost no text of their own never go to the model.
 

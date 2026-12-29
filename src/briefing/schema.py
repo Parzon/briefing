@@ -49,15 +49,16 @@ def _december_2026(connection: sqlite3.Connection) -> None:
 
 
 def _once_per_day(connection: sqlite3.Connection) -> None:
-    # What the model answered about an entry. The hash is of the whole prompt, so other topics, another wording of
-    # the question or a changed summary make another row, never a wrong hit.
+    # What a model answered about an entry. The hash is of the whole prompt, so other topics, another wording of the
+    # question, a changed summary or another model make another row, never a wrong hit.
     connection.execute(
         """
         CREATE TABLE replies (
             item_id INTEGER NOT NULL,
             prompt_hash TEXT NOT NULL,
+            model TEXT NOT NULL,
             reply TEXT NOT NULL,
-            PRIMARY KEY (item_id, prompt_hash)
+            PRIMARY KEY (item_id, prompt_hash, model)
         )
         """
     )

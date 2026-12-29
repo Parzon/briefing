@@ -59,6 +59,7 @@ class World:
         self.fetched: list[str] = []
         self.asked: list[str] = []
         self.replies: dict[str, Any] = {}
+        self.model_name: Any = "first model"
 
     def text(self, url: str) -> str:
         self.fetched.append(url)
@@ -76,6 +77,11 @@ class World:
             raise reply
         return reply
 
+    def name(self) -> str:
+        if isinstance(self.model_name, BaseException):
+            raise self.model_name
+        return self.model_name
+
     def run(self, folder: Path, day: date = DAY, *, force: bool = False) -> dict[str, Any]:
         return run(
             self.config,
@@ -84,6 +90,7 @@ class World:
             outbox=folder / "outbox",
             fetchers={"text": self.text, "json": self.text},
             model=self.model,
+            model_name=self.name,
             force=force,
             sleep=lambda seconds: None,
             clock=lambda: 0.0,

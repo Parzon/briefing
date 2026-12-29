@@ -13,7 +13,7 @@ from pathlib import Path
 
 from briefing.models import Item
 from briefing.outbox import add_file
-from briefing.replies import ask_once
+from briefing.replies import Model, ask_once
 from briefing.spoken import check_wording, script_line, write_script
 from briefing.store import Store
 from briefing.voice import VoiceError, speak
@@ -29,9 +29,7 @@ class Edition:
     problems: list[str] = field(default_factory=list)
 
 
-def make_edition(
-    folder: Path, day: date, store: Store, model: Callable[[str], str], command: Sequence[str]
-) -> Edition:
+def make_edition(folder: Path, day: date, store: Store, model: Model, command: Sequence[str]) -> Edition:
     """Write what is missing. A voice that fails is a problem, never an exception."""
     edition = Edition()
     script_path, sound_path = folder / SCRIPT, folder / SOUND
@@ -49,7 +47,7 @@ def make_edition(
     return edition
 
 
-def _asker(store: Store, model: Callable[[str], str]) -> Callable[[Item, str], str | None]:
+def _asker(store: Store, model: Model) -> Callable[[Item, str], str | None]:
     def ask(item: Item, prompt: str) -> str | None:
         if item.id is None:
             return None  # an entry that is no longer stored: the digest's own words have to do

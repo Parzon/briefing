@@ -7,7 +7,7 @@ Command line: add a "run" command to briefing/__main__.py and keep "digest" work
 All four options except --force are required. The signature becomes
 main(argv=None, *, fetchers=None, model=None, sleep=None, clock=None): tests pass these keyword
 arguments to run "run" in-process without network. When one is None, "run" uses
-http_fetchers(), http_model(), time.sleep or time.time in its place. "run" does this:
+http_fetchers(), web.ModelServer(), time.sleep or time.time in its place. "run" does this:
 
   - load_config(--config). On ConfigError: print one line "config error: <problem>" to standard
     error for each problem, print nothing to standard output, and return EXIT_CONFIG without
@@ -45,7 +45,7 @@ from briefing.models import Item
 from briefing.outbox import Digest, write_day
 from briefing.ratelimit import SharedRateLimiter
 from briefing.reading_list import ReadingEntry
-from briefing.replies import ask_once
+from briefing.replies import Model, ask_once, name_of
 from briefing.shown import shown_reading_ids, shown_urls
 from briefing.sources import CollectionResult, collect_all
 from briefing.store import Store
@@ -103,9 +103,7 @@ class _Scoring:
         return self.refused + self.unanswered
 
 
-def _score_item(
-    store: Store, item: Item, topics: list[str], model: Callable[[str], str]
-) -> _ScoredCandidate | None:
+def _score_item(store: Store, item: Item, topics: list[str], model: Model) -> _ScoredCandidate | None:
     if item.id is None:
         raise ValueError(f"item is not stored: {item.url!r}")
     parsed = ask_once(
@@ -122,7 +120,7 @@ def _score_item(
     )
 
 
-def _score_items(store: Store, items: list[Item], topics: list[str], model: Callable[[str], str]) -> _Scoring:
+def _score_items(store: Store, items: list[Item], topics: list[str], model: Model) -> _Scoring:
     scoring = _Scoring()
     for item in items:
         try:
@@ -231,6 +229,10 @@ def _build_meta(
     return meta
 
 
+def _unnamed() -> str:
+    return ""
+
+
 def _skipped_result(folder: Path) -> dict[str, Any]:
     return {
         "status": "skipped",
@@ -266,6 +268,7 @@ def run(
     outbox: str | Path,
     fetchers: dict[str, Callable[[str], Any]],
     model: Callable[[str], str],
+    model_name: Callable[[], str] | None = None,
     force: bool = False,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.time,
@@ -274,7 +277,8 @@ def run(
 
     `config` is a dict as load_config returns it. `db_path` and `outbox` may each be a str or a
     pathlib.Path. `fetchers` is {"text": fetch_text(url) -> str,
-    "json": fetch_json(url) -> dict}. `model(prompt) -> str` is the reader model. `sleep` and
+    "json": fetch_json(url) -> dict}. `model(prompt) -> str` is the reader model, and `model_name() -> str`
+    says which model that is at the moment: its kept answers are used, those of others are not. `sleep` and
     `clock` are passed to the rate limiter and the Hacker News retries, so tests never wait.
 
     The day's message is the folder <outbox>/<YYYY-MM-DD> holding exactly three files:
@@ -321,7 +325,9 @@ def run(
                                  in digest order],
                        "sources": {name: outcome, in config order}, "problems": [...],
                        "scored": number of scored items, "unscored": number of unscored items,
-                       "reading_list": [{"id", "text", "url"}], only when the config names a list}
+                       "reading_list": [{"id", "text", "url"}], only when the config names a list,
+                       "model": the name of the model at the end of scoring, null when it is away; only with
+                                `model_name`}
          Both digests end with notes when a source has gone quiet (briefing.health) or the model
          gave no answer about some entries.
        Write the files into <outbox>/<YYYY-MM-DD>.tmp first (create the outbox if needed, and
@@ -353,14 +359,16 @@ def run(
             dedupe.canonical_url(entry.url) for entry in reading.entries or () if entry.url
         }
         items = _day_items(store, day, limits, known_urls)
-        scoring = _score_items(store, items, config["topics"], model)
+        reader_model = Model(model, model_name or _unnamed)
+        scoring = _score_items(store, items, config["topics"], reader_model)
         entries = _ranked_entries(scoring.candidates, config["weights"], limits)
         digest = Digest(
             day=day,
             entries=entries,
             reading=reading.entries or [],
             notes=_notes(config, day, store, scoring),
-            meta=_build_meta(day, entries, collection, reading, scoring),
+            meta=_build_meta(day, entries, collection, reading, scoring)
+            | ({"model": name_of(reader_model)} if model_name is not None else {}),
         )
     finally:
         store.close()
