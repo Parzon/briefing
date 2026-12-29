@@ -108,6 +108,14 @@ def _parse_json(candidate: str) -> object | None:
         return None
 
 
+def parse_object(text: object) -> dict[str, Any] | None:
+    """The one JSON object that a reply consists of, with or without a code fence, or None. A key that comes twice,
+    NaN and Infinity are refused."""
+    candidate = _candidate_from_text(text)
+    data = None if candidate is None else _parse_json(candidate)
+    return data if isinstance(data, dict) else None
+
+
 def _valid_scores(scores: object, topics: list[str]) -> dict[str, int] | None:
     if not isinstance(scores, dict):
         return None
@@ -181,10 +189,7 @@ def parse_reply(text: str, topics: list[str]) -> dict | None:
     valid_topics = _valid_topics(topics)
     if valid_topics is None:
         return None
-    candidate = _candidate_from_text(text)
-    if candidate is None:
-        return None
-    data = _parse_json(candidate)
+    data = parse_object(text)
     if data is None:
         return None
     checked = _check_reply_data(data, valid_topics)

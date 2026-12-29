@@ -2,15 +2,20 @@
 
 import time
 from collections.abc import Callable
+from datetime import date, timedelta
+from functools import partial
 from typing import Any
 from urllib.parse import quote_plus
 
-from briefing import arxiv, hn, rss
+from briefing import arxiv, hf, hn, openalex, rss
 from briefing.models import Item
-from briefing.ratelimit import RateLimiter
+from briefing.ratelimit import Limiter, SlowDownError
 from briefing.store import Store
 
 HN_SEARCH = "https://hn.algolia.com/api/v1/search_by_date"
+HF_DAYS = 7
+BACK_OFF_SECONDS = (30.0, 60.0, 120.0)
+LONGEST_PAUSE_SECONDS = 600.0
 
 
 def _add_new(store: Store, items: list[Item]) -> int:
@@ -23,16 +28,57 @@ def _add_new(store: Store, items: list[Item]) -> int:
 def collect_arxiv(
     categories: list[str],
     fetch_text: Callable[[str], str],
-    limiter: RateLimiter,
+    limiter: Limiter,
     store: Store,
     max_results: int = 50,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """Call limiter.wait(), then fetch_text(url) with the url from briefing.arxiv.query_url,
     parse the result with briefing.arxiv.parse_feed, add every item to the store, and return
-    how many rows were NEW in the store (items already present do not count)."""
+    how many rows were NEW in the store (items already present do not count).
+
+    When arXiv says that it gets too many requests, wait for what it asks for, or for the next of
+    BACK_OFF_SECONDS if that is longer, and ask again. After the last of them the error is raised."""
+    url = arxiv.query_url(categories, max_results)
+    return _add_new(store, arxiv.parse_feed(fetch_politely(url, fetch_text, limiter, sleep)))
+
+
+def fetch_politely(
+    url: str, fetch_text: Callable[[str], str], limiter: Limiter, sleep: Callable[[float], None]
+) -> str:
+    """The text at `url`, waiting longer each time the server says that it gets too many requests."""
+    for pause in BACK_OFF_SECONDS:
+        limiter.wait()
+        try:
+            return fetch_text(url)
+        except SlowDownError as error:
+            sleep(min(max(error.retry_after_seconds or 0.0, pause), LONGEST_PAUSE_SECONDS))
     limiter.wait()
-    text = fetch_text(arxiv.query_url(categories, max_results))
-    return _add_new(store, arxiv.parse_feed(text))
+    return fetch_text(url)
+
+
+def collect_hf(
+    day: date, fetch_json: Callable[[str], Any], store: Store, *, sleep: Callable[[float], None] = time.sleep
+) -> int:
+    """Read the Hugging Face daily papers of the HF_DAYS days before `day` and return how many are new.
+
+    All of those days are read every time, because the votes grow for days: the latest number of votes, code address
+    and stars replaces the one before. `day` itself is not read, since its list is still being made in the morning.
+    Each day is tried three times."""
+    new = 0
+    for days_back in range(1, HF_DAYS + 1):
+        url = hf.papers_url(day - timedelta(days=days_back))
+        payload = hn.fetch_with_retry(partial(fetch_json, url), attempts=3, delay=5.0, sleep=sleep)
+        papers = hf.parse_papers(payload)
+        new += _add_new(store, [paper.item for paper in papers])
+        for paper in papers:
+            store.keep_paper(paper.facts)
+    return new
+
+
+def collect_openalex(day: date, fetch_json: Callable[[str], Any], store: Store) -> int:
+    """Read which computer science papers of this year are cited most, and return how many are new to the list."""
+    return _add_new(store, openalex.parse_works(fetch_json(openalex.most_cited_url(day.year)), day))
 
 
 def _hn_search_url(query: str) -> str:

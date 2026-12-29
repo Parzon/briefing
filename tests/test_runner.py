@@ -130,7 +130,7 @@ def test_validate_config_lists_every_problem_in_order():
     assert validate_config(bad) == [
         "sources[0].query: missing",
         "sources[1].name: duplicate",
-        "sources[1].type: must be one of arxiv, hn, rss",
+        "sources[1].type: must be one of arxiv, hn, rss, hf, openalex",
         "sources[2]: must be an object",
         "weights.small models: must be a number >= 0",
         "weights.cooking: not a topic",

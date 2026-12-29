@@ -1,0 +1,109 @@
+{
+  "sources": [
+    {
+      "name": "hf-daily",
+      "type": "hf"
+    },
+    {
+      "name": "arxiv-language",
+      "type": "arxiv",
+      "categories": [
+        "cs.CL",
+        "cs.AI"
+      ],
+      "max_results": 100
+    },
+    {
+      "name": "arxiv-learning",
+      "type": "arxiv",
+      "categories": [
+        "cs.LG"
+      ],
+      "max_results": 60
+    },
+    {
+      "name": "arxiv-software-data",
+      "type": "arxiv",
+      "categories": [
+        "cs.SE",
+        "cs.DB"
+      ],
+      "max_results": 60
+    },
+    {
+      "name": "arxiv-networks-systems",
+      "type": "arxiv",
+      "categories": [
+        "cs.NI",
+        "cs.DC",
+        "cs.CR"
+      ],
+      "max_results": 60
+    },
+    {
+      "name": "arxiv-robots-society",
+      "type": "arxiv",
+      "categories": [
+        "cs.RO",
+        "cs.CY"
+      ],
+      "max_results": 60
+    },
+    {
+      "name": "most-cited",
+      "type": "openalex"
+    },
+    {
+      "name": "hn-agents",
+      "type": "hn",
+      "query": "coding agents"
+    },
+    {
+      "name": "hn-local-models",
+      "type": "hn",
+      "query": "local LLM"
+    },
+    {
+      "name": "blogs",
+      "type": "rss",
+      "feeds": [
+        "https://simonwillison.net/atom/everything/",
+        "https://huggingface.co/blog/feed.xml",
+        "https://github.blog/changelog/feed/"
+      ]
+    }
+  ],
+  "topics": [
+    "small and local language models",
+    "coding agents and how to check their work",
+    "AI in education and tutoring",
+    "data engineering and software practice",
+    "image, video and voice generation",
+    "networking, the Internet of Things and security"
+  ],
+  "weights": {
+    "small and local language models": 3,
+    "coding agents and how to check their work": 3,
+    "AI in education and tutoring": 2,
+    "data engineering and software practice": 1,
+    "image, video and voice generation": 1,
+    "networking, the Internet of Things and security": 1
+  },
+  "limits": {
+    "items": 10,
+    "per_source": 4,
+    "days": 7
+  },
+  "scoring": {
+    "questions": 150,
+    "interests": "~/apps/briefing/config/interests.md",
+    "order": "best topic"
+  },
+  "reading_list": "~/home-inbox/reading-list.jsonl",
+  "speech": {
+    "command": [
+      "~/.local/bin/cpu-voice",
+      "speak"
+    ]
+  }
+}

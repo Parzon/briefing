@@ -1,11 +1,12 @@
-"""SQLite archive of items."""
+"""SQLite archive of items, and what the program remembers from one run to the next."""
 
 import json
 import sqlite3
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 
-from briefing.models import Item
+from briefing import schema
+from briefing.models import Collection, Item, PaperFacts, PaperPages
 from briefing.votes import ACTIONS, Vote
 
 
@@ -33,6 +34,11 @@ def _decode_tags(value: str | None) -> tuple[str, ...]:
     return tuple(json.loads(value))
 
 
+OWNER_WITHOUT_TELEGRAM = 0  # no Telegram user has this id
+FIRST_OWN_VOTE = -(2**62)
+SLOT_HORIZON = 20  # how many waiting requests are believable
+
+
 class Store:
     """Archive of items in SQLite.
 
@@ -44,73 +50,13 @@ class Store:
     _COLUMNS = "id, source, url, title, summary, published, external_id, points, tags"
 
     def __init__(self, path: str = ":memory:"):
-        self._conn: sqlite3.Connection = sqlite3.connect(path)
-        self._create_items_table()
-        self._ensure_tags_column()
-        self._create_votes_table()
-        self._create_story_tables()
-        self._seed_next_story_id()
-        self._conn.commit()
-
-    def _create_items_table(self) -> None:
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS items (
-                id INTEGER PRIMARY KEY,
-                source TEXT NOT NULL,
-                url TEXT NOT NULL,
-                title TEXT NOT NULL,
-                summary TEXT NOT NULL DEFAULT '',
-                published TEXT,
-                external_id TEXT NOT NULL DEFAULT '',
-                points INTEGER NOT NULL DEFAULT 0,
-                tags TEXT NOT NULL DEFAULT '[]',
-                UNIQUE (source, url)
-            )
-            """
-        )
-
-    def _ensure_tags_column(self) -> None:
-        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(items)")}
-        if "tags" not in columns:
-            self._conn.execute("ALTER TABLE items ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'")
-
-    def _create_votes_table(self) -> None:
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS votes (
-                update_id INTEGER PRIMARY KEY,
-                user_id INTEGER NOT NULL,
-                item_id INTEGER NOT NULL,
-                action TEXT NOT NULL
-            )
-            """
-        )
-
-    def _create_story_tables(self) -> None:
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS story_assignments (
-                item_id INTEGER PRIMARY KEY,
-                story_id INTEGER NOT NULL
-            )
-            """
-        )
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS story_meta (
-                key TEXT PRIMARY KEY,
-                value INTEGER NOT NULL
-            )
-            """
-        )
-
-    def _seed_next_story_id(self) -> None:
-        if self._stored_next_story_id() is None:
-            self._conn.execute(
-                "INSERT INTO story_meta (key, value) VALUES ('next_story_id', ?)",
-                (self._computed_next_story_id(),),
-            )
+        # Another process may hold the file for a moment: wait for it instead of failing.
+        self._conn: sqlite3.Connection = sqlite3.connect(path, timeout=30.0)
+        try:
+            schema.upgrade(self._conn)
+        except BaseException:
+            self._conn.close()
+            raise
 
     def _stored_next_story_id(self) -> int | None:
         row = self._conn.execute("SELECT value FROM story_meta WHERE key = 'next_story_id'").fetchone()
@@ -191,6 +137,11 @@ class Store:
             return None
         return self._to_item(row)
 
+    def find(self, source: str, url: str) -> Item | None:
+        """Return the item that this source has at this url, or None."""
+        existing = self._existing_item(Item(source=source, url=url, title=""))
+        return self.get(existing[0]) if existing is not None else None
+
     def all(self) -> list[Item]:
         """All items, newest `published` first; items with no date come last; ties by row id ascending."""
         rows = self._conn.execute(
@@ -233,6 +184,19 @@ class Store:
         self._require_known_item(vote)
         return self._insert_vote(vote)
 
+    def add_own_vote(self, item_id: int, action: str) -> bool:
+        """Store a vote that came without Telegram, by voice for example. False when the last such vote said the same.
+
+        Telegram numbers its votes from 1, and the latest vote of a user is the one with the highest number. These votes
+        belong to user OWNER_WITHOUT_TELEGRAM and are numbered up from a very low number, so the two never meet.
+        """
+        own = [vote for vote in self.votes_for(item_id) if vote.user_id == OWNER_WITHOUT_TELEGRAM]
+        if own and own[-1].action == action:
+            return False
+        highest = self._conn.execute("SELECT MAX(update_id) FROM votes WHERE update_id < 0").fetchone()[0]
+        number = FIRST_OWN_VOTE if highest is None else highest + 1
+        return self.add_vote(Vote(number, OWNER_WITHOUT_TELEGRAM, item_id, action))
+
     def votes_for(self, item_id: int) -> list[Vote]:
         """Every stored vote on the item, ordered by update_id ascending."""
         rows = self._conn.execute(
@@ -261,6 +225,13 @@ class Store:
         """{item_id: vote_counts(item_id)} for every item with at least one vote."""
         rows = self._conn.execute("SELECT DISTINCT item_id FROM votes ORDER BY item_id ASC").fetchall()
         return {row[0]: self.vote_counts(row[0]) for row in rows}
+
+    def vote_counts_by_entry(self) -> dict[tuple[str, str], dict[str, int]]:
+        """{(source, url): vote_counts(id)} for every item with at least one vote."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT items.id, source, url FROM items JOIN votes ON votes.item_id = items.id"
+        ).fetchall()
+        return {(source, url): self.vote_counts(item_id) for item_id, source, url in rows}
 
     def story_of(self, item_id: int) -> int | None:
         """The id of the story the item belongs to, or None."""
@@ -327,6 +298,139 @@ class Store:
         except sqlite3.Error:
             self._conn.rollback()
             raise
+
+    def reply(self, item_id: int, prompt_hash: str, model: str | None = None) -> str | None:
+        """What this model answered about this item to the prompt with this hash, or None. Without a model, the last
+        answer that any of them gave."""
+        row = self._conn.execute(
+            "SELECT reply FROM replies WHERE item_id = ? AND prompt_hash = ? AND (? IS NULL OR model = ?)"
+            " ORDER BY rowid DESC LIMIT 1",
+            (item_id, prompt_hash, model, model),
+        ).fetchone()
+        return row[0] if row is not None else None
+
+    def keep_reply(self, item_id: int, prompt_hash: str, model: str, reply: str) -> None:
+        """Remember an answer of a model. A later answer of the same model to the same prompt replaces it."""
+        self._conn.execute(
+            "INSERT OR REPLACE INTO replies (item_id, prompt_hash, model, reply) VALUES (?, ?, ?, ?)",
+            (item_id, prompt_hash, model, reply),
+        )
+        self._conn.commit()
+
+    def collection(self, day: date, source: str) -> Collection | None:
+        """What the source brought on this day, or None when it was not asked."""
+        rows = self._collections("day = ? AND source = ?", (day.isoformat(), source))
+        return rows[0] if rows else None
+
+    def collections_until(self, day: date, source: str, days: int) -> list[Collection]:
+        """What the source brought on `day` and the `days` days before it, oldest first. Days without a run are absent."""
+        first = day - timedelta(days=days)
+        return self._collections(
+            "day >= ? AND day <= ? AND source = ?", (first.isoformat(), day.isoformat(), source)
+        )
+
+    def _collections(self, where: str, values: tuple[str, ...]) -> list[Collection]:
+        rows = self._conn.execute(
+            "SELECT day, source, outcome, new_items, is_down, is_complete FROM collections"  # noqa: S608 -- `where` is one of the two fixed texts above
+            f" WHERE {where} ORDER BY day ASC",
+            values,
+        ).fetchall()
+        return [
+            Collection(
+                day=date.fromisoformat(row[0]),
+                source=row[1],
+                outcome=json.loads(row[2]),
+                new_items=row[3],
+                is_down=bool(row[4]),
+                is_complete=bool(row[5]),
+            )
+            for row in rows
+        ]
+
+    def keep_collection(self, collection: Collection) -> None:
+        """Mark a source as asked on a day. Asked again, the new items of both times add up: a second look that finds
+        nothing new does not make it a quiet day."""
+        self._conn.execute(
+            "INSERT INTO collections (day, source, outcome, new_items, is_down, is_complete)"
+            " VALUES (?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (day, source) DO UPDATE SET outcome = excluded.outcome,"
+            " new_items = new_items + excluded.new_items,"
+            " is_down = excluded.is_down, is_complete = excluded.is_complete",
+            (
+                collection.day.isoformat(),
+                collection.source,
+                json.dumps(collection.outcome),
+                collection.new_items,
+                int(collection.is_down),
+                int(collection.is_complete),
+            ),
+        )
+        self._conn.commit()
+
+    def keep_paper(self, facts: PaperFacts) -> None:
+        """Store what is known about a paper now, in place of what was known before."""
+        self._conn.execute(
+            "INSERT OR REPLACE INTO papers"
+            " (arxiv_id, listed_on, votes, code_url, code_stars, page_url, media_url) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                facts.arxiv_id,
+                facts.listed_on.isoformat(),
+                facts.votes,
+                facts.code_url,
+                facts.code_stars,
+                facts.page_url,
+                facts.media_url,
+            ),
+        )
+        self._conn.commit()
+
+    def papers(self) -> dict[str, PaperFacts]:
+        """Everything known about papers, by arXiv id."""
+        rows = self._conn.execute(
+            "SELECT arxiv_id, listed_on, votes, code_url, code_stars, page_url, media_url FROM papers"
+        ).fetchall()
+        return {row[0]: PaperFacts(row[0], date.fromisoformat(row[1]), *row[2:]) for row in rows}
+
+    def keep_pages(self, pages: PaperPages) -> None:
+        """Store what stands on the pages of a paper, in place of what was read before."""
+        self._conn.execute(
+            "INSERT OR REPLACE INTO paper_pages (arxiv_id, read_on, licence_url, code_licence, readme)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (pages.arxiv_id, pages.read_on.isoformat(), pages.licence_url, pages.code_licence, pages.readme),
+        )
+        self._conn.commit()
+
+    def pages(self, arxiv_id: str) -> PaperPages | None:
+        """What was read last on the pages of a paper, or None."""
+        row = self._conn.execute(
+            "SELECT read_on, licence_url, code_licence, readme FROM paper_pages WHERE arxiv_id = ?",
+            (arxiv_id,),
+        ).fetchone()
+        return PaperPages(arxiv_id, date.fromisoformat(row[0]), *row[1:]) if row is not None else None
+
+    def take_slot(self, service: str, now: float, interval_seconds: float) -> float:
+        """Give out the next free moment for a request to `service`, at least `interval_seconds` after the last one,
+        and return it: `now` or later. The caller waits until then.
+
+        Taken inside a write transaction, so two processes never get the same slot. A last slot further ahead than
+        SLOT_HORIZON intervals was written by a clock that was wrong, and is ignored.
+        """
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = self._conn.execute(
+                "SELECT taken_at FROM request_slots WHERE service = ?", (service,)
+            ).fetchone()
+            slot = now
+            if row is not None and row[0] - now <= SLOT_HORIZON * interval_seconds:
+                slot = max(now, row[0] + interval_seconds)
+            self._conn.execute(
+                "INSERT OR REPLACE INTO request_slots (service, taken_at) VALUES (?, ?)", (service, slot)
+            )
+        except BaseException:
+            self._conn.rollback()
+            raise
+        self._conn.commit()
+        return slot
 
     def close(self) -> None:
         # sqlite3 close is idempotent, so a second close needs no guard.

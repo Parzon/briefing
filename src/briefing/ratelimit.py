@@ -2,6 +2,15 @@
 
 import time
 from collections.abc import Callable
+from typing import Protocol
+
+
+class SlowDownError(OSError):
+    """A server said that it gets too many requests. `retry_after_seconds` is what it asked for, or None."""
+
+    def __init__(self, retry_after_seconds: float | None = None) -> None:
+        super().__init__("too many requests")
+        self.retry_after_seconds = retry_after_seconds
 
 
 class RateLimiter:
@@ -42,3 +51,46 @@ class RateLimiter:
         self._sleep(remaining)
         self._last_returned = self._clock()
         return remaining
+
+
+class SlotStore(Protocol):
+    """Where the last request time is kept; `store.Store` in the program."""
+
+    def take_slot(self, service: str, now: float, interval_seconds: float) -> float: ...
+
+
+class SharedRateLimiter:
+    """Like RateLimiter, for several processes at once: the last request time lives in the database.
+
+    `clock` must be the time of day (`time.time`), because the time since start of `time.monotonic` means nothing to
+    another process or after a restart.
+    """
+
+    def __init__(
+        self,
+        slots: SlotStore,
+        service: str,
+        min_interval: float,
+        clock: Callable[[], float] = time.time,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._slots = slots
+        self._service = service
+        self._min_interval = min_interval
+        self._clock = clock
+        self._sleep = sleep
+
+    def wait(self) -> float:
+        """Take the next free slot and block until it comes. Return the number of seconds slept."""
+        now = self._clock()
+        seconds = self._slots.take_slot(self._service, now, self._min_interval) - now
+        if seconds <= 0:
+            return 0.0
+        self._sleep(seconds)
+        return seconds
+
+
+class Limiter(Protocol):
+    """Anything that can make a caller wait its turn."""
+
+    def wait(self) -> float: ...
