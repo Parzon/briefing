@@ -95,7 +95,7 @@ def votes(store, name):
         ("don't keep number two", Kind.DROP, 2),
         ("that one is not interesting", Kind.DROP, None),
         ("the first one is worth a paper", Kind.PAPER, 1),
-        ("what did I miss this week", Kind.WEEK, None),
+        ("what did I miss this week", Kind.MISSED, None),
         ("I would like to hear more about the second one", Kind.MORE, 2),
         ("switch on the light", Kind.UNKNOWN, None),
         ("", Kind.UNKNOWN, None),
@@ -109,8 +109,8 @@ def test_spoken_words(words, kind, place):
 def test_the_news(outbox, store):
     found = ask(outbox, store, "what is in the news today")
     assert found.reply == (
-        "4 things today. From your own list: Buy a lamp. Number 1, Alpha agents. Number 2, Beta memory. "
-        "Number 3, Gamma quantization. And 1 more. Ask for the rest, or for one by its number."
+        "4 things today: Number 1, Alpha agents; Number 2, Beta memory; Number 3, Gamma quantization. "
+        "Then Delta tutor, and from your own list Buy a lamp."
     )
     assert "4. [Delta tutor](https://e.example/delta)" in found.show
     assert ask(outbox, store, "the rest please").reply == "Number 4, Delta tutor."
@@ -118,11 +118,15 @@ def test_the_news(outbox, store):
 
 def test_a_day_without_a_digest_yet(outbox, store):
     found = ask(outbox, store, "any news?", today=TODAY + timedelta(days=1))
-    assert found.reply.startswith("Today's digest is not there yet. 4 things in the digest of Thursday.")
+    assert found.reply.startswith(
+        "Today's news is not there yet, so here is the news of yesterday: Number 1, Alpha"
+    )
 
 
 def test_yesterday(outbox, store):
-    assert ask(outbox, store, "news of yesterday").reply.startswith("3 things in the digest of Monday.")
+    assert ask(outbox, store, "news of yesterday").reply.startswith(
+        "Nothing from yesterday, so here is the news of Monday: Number 1, Epsilon"
+    )
     assert ask(outbox, store, "more about the first one from yesterday").reply.startswith(
         "Number 1, Epsilon voices."
     )
@@ -134,9 +138,11 @@ def test_more_about_a_number_or_a_subject(outbox, store):
     assert "Why: It fits." in third.show
     assert ask(outbox, store, "what was that about quantization?").reply == third.reply
     assert ask(outbox, store, "the last one").reply.startswith("Number 4, Delta")
-    assert ask(outbox, store, "tell me about number 9").reply == "There is no number 9. The list has 4."
+    assert ask(outbox, store, "tell me about number 9").reply == (
+        "There are only 4, and this is the last. Number 4, Delta tutor. All about Delta tutor."
+    )
     assert ask(outbox, store, "anything about football").reply == (
-        "I have nothing about football in the digests of the last seven days."
+        "Nothing about football in the news of the last seven days."
     )
 
 
@@ -232,7 +238,7 @@ def everything(question):
 
 
 def test_a_question_that_the_talk_could_not_answer(named):
-    told = "Owner: news\nVoice: Number 1, Memory in the Last Place. Number 2, NumericBridge.\nOwner: the second one\nVoice: "
+    told = "Owner: news\nVoice: 5 things today: Number 1, Memory in the Last Place; Number 2, NumericBridge.\nOwner: the second one\nVoice: "
     told += "Number 2, numeric bridge. All about it."
     for question, place in (
         ("How does that work?", 2),  # "work" also stands in a title, but only describes the question
@@ -243,34 +249,37 @@ def test_a_question_that_the_talk_could_not_answer(named):
     ):
         assert ask(named, None, everything(question), context=told).reply.startswith(f"Number {place}, ")
     assert ask(named, None, everything("Is the fourth one good?")).reply.startswith("Number 4, ")
-    assert ask(named, None, everything("How does that work?")).reply == "Which one? Tell me its number."
+    assert ask(named, None, everything("How does that work?")).reply == (
+        "Which one do you mean, Memory in the Last Place, NumericBridge or MurdokuBench?"
+    )
 
 
 def test_a_misheard_name_is_never_enough_for_a_vote(named, tmp_path):
     store = Store(str(tmp_path / "db"))
     store.add(Item("arxiv", "https://e.example/2", "MurdokuBench"))
-    assert ask(named, store, "keep Murtiku Bench").reply == "Which one? Tell me its number."
+    assert ask(named, store, "keep Murtiku Bench").reply.startswith("Which one do you mean, ")
     assert ask(named, store, "keep murdoku bench").reply == "Kept: MurdokuBench."
     store.close()
 
 
 def test_the_exact_words_are_used_when_the_request_says_nothing(outbox, store):
     assert ask(outbox, store, "Repeat.", said="the second one").reply.startswith("Number 2, Beta")
-    assert ask(outbox, store, "How is the weather", said="weather").reply == HELP
+    assert ask(outbox, store, "What can you do?").reply == HELP
+    assert ask(outbox, store, "How is the weather", said="weather").reply.startswith("4 things today: ")
 
 
 def test_what_was_missed_is_what_has_no_vote(outbox, store):
     found = ask(outbox, store, "what did I miss this week")
     assert found.reply == (
-        "One digest before today, with 3 things you have not marked. The best of them: "
-        "Number 1, Zeta tests. Number 2, Eta tables. Number 3, Epsilon voices."
+        "3 things from before today that you have not marked, the best: "
+        "Number 1, Zeta tests; Number 2, Eta tables; Number 3, Epsilon voices."
     )
     # the numbers of the list that was read out last are meant, not those of today
     assert ask(outbox, store, "keep the first one", context=found.reply).reply == "Kept: Zeta tests."
     assert votes(store, "zeta") == {"up": 1}
     again = ask(outbox, store, "what did I miss this week").reply
     assert "Zeta" not in again
-    assert "Number 1, Eta tables." in again
+    assert "Number 1, Eta tables;" in again
 
 
 def test_keep_that_one(outbox, store):
@@ -286,7 +295,7 @@ def test_keep_that_one(outbox, store):
     assert votes(store, "gamma") == {"down": 1}
     ask(outbox, store, "it is worth a paper", context=context)
     assert votes(store, "gamma") == {"paper": 1}
-    assert ask(outbox, store, "and who made that", context=context).reply == HELP
+    assert ask(outbox, store, "and who made that", context=context).material.startswith("Title: Gamma")
     assert ask(outbox, store, "explain that to grandmother", context=context).reply.startswith(
         "Number 3, Gamma"
     )
@@ -294,16 +303,27 @@ def test_keep_that_one(outbox, store):
 
 def test_an_unclear_that_one_is_asked_back_and_votes_nothing(outbox, store):
     listed = ask(outbox, store, "news").reply
-    for context in ("", listed, "something else"):
-        assert ask(outbox, store, "keep that one", context=context).reply == "Which one? Tell me its number."
+    first_three = "Alpha agents, Beta memory or Gamma quantization?"
+    all_four = "Alpha agents, Beta memory, Gamma quantization or Delta tutor?"
+    for context, names in (("", first_three), (listed, all_four), ("something else", first_three)):
+        found = ask(outbox, store, "keep that one", context=context)
+        assert found.reply == f"Which one do you mean, {names}"
     assert store.vote_totals() == {}
+
+
+def test_asking_back_does_not_read_out_a_long_list(tmp_path):
+    write(tmp_path, TODAY, *(entry(f"Thing{number} of the day") for number in range(6)))
+    listed = ask(tmp_path, None, "news").reply
+    assert ask(tmp_path, None, "keep that one", context=listed).reply == (
+        "Which one do you mean, Thing0 of the day, Thing1 of the day, Thing2 of the day or another one?"
+    )
 
 
 def test_a_vote_by_name_needs_every_word(outbox, store):
     write(outbox, TODAY - timedelta(days=1), entry("Keep the light"))
     assert ask(outbox, store, "keep the quantization one").reply == "Kept: Gamma quantization."
     for words in ("keep that one", "I am not interested", "keep the bedroom light on"):
-        assert ask(outbox, store, words).reply == "Which one? Tell me its number."
+        assert ask(outbox, store, words).reply.startswith("Which one do you mean, ")
     assert list(store.vote_totals()) == [3]
 
 
@@ -319,12 +339,12 @@ def test_voice_votes_live_beside_those_of_telegram(outbox, store):
 
 def test_without_a_database_or_an_archived_entry_only_votes_fail(outbox, tmp_path):
     assert ask(outbox, None, "the first one").reply.startswith("Number 1, Alpha")
-    assert ask(outbox, None, "what did I miss this week").reply.startswith("One digest")
+    assert ask(outbox, None, "what did I miss this week").reply.startswith("3 things from before today")
     assert "no longer in the archive" in ask(outbox, None, "keep the first one").reply
 
 
 def test_no_digest_at_all(tmp_path):
-    assert ask(tmp_path, None, "news").reply == "There is no digest of the last seven days."
+    assert ask(tmp_path, None, "news").reply == "There is no news yet, the first digest is still to come."
 
 
 def test_outside_text_cannot_format_the_screen(tmp_path):
@@ -338,7 +358,7 @@ def test_outside_text_cannot_format_the_screen(tmp_path):
     assert "https://evil" not in show  # a bare address would become a link by itself
     assert "<img" not in show.replace("\\<", "")
     assert "javascript:" not in show
-    assert ask(tmp_path, None, "news").reply.startswith("One thing today.")
+    assert ask(tmp_path, None, "news").reply.startswith("One thing today: Number 1, Free")
 
 
 @pytest.mark.parametrize("text", ["", "no json", "[]", "{}", '{"request": 5}'])
@@ -358,7 +378,7 @@ def test_the_program(outbox, tmp_path, monkeypatch, capsys):
     assert main(options) == 0
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 1
-    assert json.loads(lines[0])["reply"].startswith("4 things today.")
+    assert json.loads(lines[0])["reply"].startswith("4 things today: ")
     assert not (tmp_path / "none").exists()
 
     monkeypatch.setattr("sys.stdin", io.StringIO("?"))

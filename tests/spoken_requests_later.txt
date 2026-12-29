@@ -1,0 +1,46 @@
+# A second list, written after the rules and run once before they were touched again: 40 of 44 were right, and the
+# four others led to a rule about "about". Same digest, same form.
+today | morning, briefing time
+today | let's have the briefing then
+today | could I get a quick rundown
+today | what do the papers say
+today | read the news to me would you
+today | anything I should know about
+today | what's hot today
+today | whats the story this morning
+today | how about some news
+today | the digest, if you will
+today | the briefings of today, go
+today | give me today's debriefing
+today | I want the new's
+today | what's in the die gest
+today | please digest the news for me
+today | read out the head line
+today | tell me what is in there today
+today | is there any news about today
+today | did anything happen while I was asleep
+today | what came in this morning
+today | let me hear it
+today | fill me in
+today | what's up in tech
+today | ok news
+today | the usual
+today | I'd like my update now
+today | do you have something for me
+1 | start with the first news and go on
+yesterday | and what about yesterday
+yesterday | what did you tell me yesterday
+monday | anything from Monday
+week | how was the week in AI
+week | what did this week bring
+week | the week's highlights please
+week | summary of the past few days
+missed | catch me up on what I missed
+1 | and the main story
+2 | go to the second one
+2 | I want to hear number two
+3 | read the third paper to me
+4 | what was that thing with wikipedia
+5 | is there something about schools and tutors
+help | what are you able to do
+help | what can I say

@@ -6,9 +6,15 @@
 id = "briefing"
 name = "News"
 group = "every-day"
+details = true
 command = ["sh", "-c", "PYTHONPATH=$HOME/apps/briefing/current/src exec python3 -m briefing agent --db $HOME/apps/briefing/data/briefing.sqlite3 --outbox $HOME/apps/briefing/outbox"]
 good_for = "the news digest of this morning and of the last week (papers, releases, posts): the list, more about one entry, keep or reject an entry, what was missed this week. Not the calendar, mail or notes"
 examples = [
+  "what are the briefings today",
+  "give me the digest of today",
+  "okay then give me the digestive today",
+  "so what is the news this week",
+  "run me through the news",
   "what is in the news today",
   "tell me more about the third one",
   "keep that one",
@@ -17,9 +23,11 @@ examples = [
   "I am not interested in number two",
   "read me the headlines",
   "which paper should I read first",
-  "what do you mean, memory in the last place",
+  "what are the big releases this week",
 ]
 phrases = [
+  "[okay|ok|yeah|so|then|well] [then|so] (what|whats|what is|what are|give me|tell me|read me|run through|run me through) [in] [the|todays|my|this weeks] (briefing|briefings|news|headlines|digest|digests|digestive|updates) [today|for today|of today|from today|this morning|please]",
+  "[okay|ok|yeah|so|then|well] [so|then] (what|whats|what is|what was) [in] the (news|digest|briefing) this week",
   "[whats|what is|read me|give me|tell me] [in] [the|todays|my] (briefing|news|headlines) [today|for today|this morning]",
   "any news [today]",
   "what did i miss [this week|in the news]",

@@ -55,7 +55,9 @@ Arrows point to what a module needs. `models` needs nothing.
 ```mermaid
 flowchart TB
   main["__main__"] --> runner
-  main --> agent --> wishes & material & shown & ear & edition & store
+  main --> agent --> finding & telling & library
+  finding --> library --> wishes & shown
+  telling --> library & material & ear & store
   main --> picking --> pick & paper_pages & replies & store
   main --> edition --> spoken & voice & store & outbox
   spoken --> story --> ear & facts & reader
@@ -113,7 +115,10 @@ flowchart TB
 | `pick` | The score of a paper for a film or post, taken apart, and why | yes |
 | `picking` | Gather the week's papers, look closer at the best, choose five | takes fetchers, the model and the store |
 | `paper_pages` | Licence of a paper, README and licence of its code | takes fetchers |
-| `agent` | Answer the orchestrator's questions about the digests, and vote | reads the outbox, votes through `store` |
+| `agent` | One request of the orchestrator in, one answer out | reads the outbox, votes through `store` |
+| `library` | The digests of the last days, for somebody who asks about them | reads the outbox |
+| `finding` | Which entry is meant: by name as heard, by words, by what was said last | yes |
+| `telling` | What the agent says: a day, a week, one entry, a vote | votes through `store` |
 | `material` | The stored text of one entry with its source, for the orchestrator's model | yes |
 | `wishes` | What the spoken words ask for, by plain rules | yes |
 | `runner` | One day from config to outbox | takes fetchers, model, clock |
@@ -145,7 +150,7 @@ A refused answer goes back with the reasons, three rounds at most (`story.tell`)
 
 **Five papers out of three hundred.** `pick.score` gives up to 100 points: votes 10, stars 10, code 15, licence 20, runs here 25, something to see 20. Licence and README cost a slow request and a question to the model, so `picking.choose` always takes the paper that can still reach most (`pick.most_possible`) and learns one thing more about it. A paper without open questions on top is the next pick, because no other can pass it.
 
-**One question through the agent.** `wishes` turns the spoken words into a wish by plain rules. An entry is found by its name first, as a recogniser may have written it, then by its number in the list that was read out last, then by what was spoken of last. Names that are only similar are good enough for an answer, never for a vote. With one entry comes `material`: title, source, link and the stored text word for word, at most 4,000 characters, or the plain statement that only the title is known. The orchestrator gives it to the model that talks, not to the one that chooses agents, because it is text from the web.
+**One question through the agent.** `wishes` turns the spoken words into a wish by plain rules, and what fits none of them is a wish for the news. An answer gives what there is: `telling` says the nearest news when the wanted day is missing, and never explains how to ask. `tests/spoken_requests.txt` and its sequel hold 141 ways of asking, with the mishearings. An entry is found by its name first, as a recogniser may have written it, then by its number in the list that was read out last, then by what was spoken of last. Names that are only similar are good enough for an answer, never for a vote. With one entry comes `material`: title, source, link and the stored text word for word, at most 4,000 characters, or the plain statement that only the title is known. The orchestrator gives it to the model that talks, not to the one that chooses agents, because it is text from the web.
 
 **The pause between arXiv requests.** `store.take_slot` gives out moments in a write transaction: the later of now and ten seconds after the last one. The caller sleeps until its moment. Two processes therefore get two different moments, and a restart finds the last one in the file.
 
