@@ -109,7 +109,7 @@ def test_spoken_words(words, kind, place):
 def test_the_news(outbox, store):
     found = ask(outbox, store, "what is in the news today")
     assert found.reply == (
-        "4 things today. From your own list: Buy a lamp. Number 1, Alpha agents: a study. Number 2, Beta memory. "
+        "4 things today. From your own list: Buy a lamp. Number 1, Alpha agents. Number 2, Beta memory. "
         "Number 3, Gamma quantization. And 1 more. Ask for the rest, or for one by its number."
     )
     assert "4. [Delta tutor](https://e.example/delta)" in found.show
@@ -138,6 +138,17 @@ def test_more_about_a_number_or_a_subject(outbox, store):
     assert ask(outbox, store, "anything about football").reply == (
         "I have nothing about football in the digests of the last seven days."
     )
+
+
+def test_more_about_an_entry_that_was_told_aloud(outbox, store):
+    (outbox / TODAY.isoformat() / "spoken.txt").write_text(
+        "Good morning.\n\nThe first is a paper called Beta memory. A story. It ends.\n\n"
+        "It goes on. The second is a paper called Gamma quantization. Another story.\n\n"
+        "And the other two, in a sentence each. A paper called Delta tutor.\n"
+    )
+    assert ask(outbox, store, "the second one").reply == "Number 2, Beta memory. A story. It ends."
+    assert ask(outbox, store, "the third one").reply == "Number 3, Gamma quantization. Another story."
+    assert ask(outbox, store, "the fourth one").reply == "Number 4, Delta tutor. All about Delta tutor."
 
 
 def test_the_exact_words_are_used_when_the_request_says_nothing(outbox, store):

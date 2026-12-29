@@ -1,4 +1,4 @@
-"""The spoken edition: code decides what is said, the model only words it, and the digest never waits for the voice."""
+"""The spoken edition: three are told, the rest is named, and the digest never waits for the voice."""
 
 import json
 import stat
@@ -12,17 +12,34 @@ from world import DAY, PAPERS, World, answer, meta, paper, papers
 from briefing.__main__ import main
 from briefing.models import Item
 from briefing.runner import EXIT_ALREADY_WRITTEN, EXIT_OK, EXIT_PARTIAL
-from briefing.spoken import build_prompt, check_wording, write_script
+from briefing.spoken import write_script
+from briefing.story import (
+    EXAMPLE_DEBT,
+    EXAMPLE_LOOP,
+    ROUNDS,
+    is_a_name,
+    judge_bridge,
+    judge_line,
+    judge_story,
+    line_prompt,
+    story_prompt,
+)
 
 LONG = (
     "We test Qwen3.5-4B on 1,625 issues of three projects. A small memory of earlier repairs raises success from 24 to "
-    "56 percent, and an account of losses keeps the agent from getting worse."
+    "58.2 percent, and an account of losses keeps the agent from getting worse. Without the account a bad repair is "
+    "copied again and again. We release the code, the memory and all runs of the agent."
 )
-GOOD = (
-    "A coding agent gets a small memory of earlier repairs. On more than a few projects it then solves 56 percent of "
-    "the issues, and a simple account of losses keeps it from getting worse."
-)
-ITEM = Item("arxiv", "https://arxiv.org/abs/1", "Last Place", LONG)
+STORY = {
+    "what": "Coding agents forget what they repaired yesterday. Somebody gave one a small memory of its earlier repairs.",
+    "surprising": "With the memory it solved almost 60 percent of the issues. "
+    "But without a limit it copied one bad repair again and again.",
+    "why": "If you let an agent learn from its own work, the bad lessons may matter more than the good ones. "
+    "You could start with a rule for when to forget.",
+    "evidence": "A small memory of earlier repairs raises success from 24 to 58.2 percent",
+}
+TOLD = " ".join(STORY[part] for part in ("what", "surprising", "why"))
+ITEM = Item("arxiv", "https://arxiv.org/abs/1", "Last Place: A Memory for Agents", LONG)
 
 VOICE = """#!{python}
 import sys, wave
@@ -34,8 +51,12 @@ with wave.open(sys.argv[sys.argv.index("--out") + 1], "wb") as sound:
 """
 
 
-def reply(text):
-    return json.dumps({"spoken": text})
+def story(**changed):
+    return json.dumps(STORY | changed)
+
+
+def line(text, evidence):
+    return json.dumps({"line": text, "evidence": evidence})
 
 
 @pytest.fixture
@@ -49,82 +70,209 @@ def voice(tmp_path):
     return make
 
 
-def test_a_true_wording_is_accepted():
-    assert check_wording(reply(f"  {GOOD} "), ITEM) == GOOD
-    assert check_wording(f"```json\n{reply(GOOD)}\n```", ITEM) == GOOD
+def test_a_good_story_is_accepted():
+    assert judge_story(story(), ITEM) == (TOLD, [])
+    assert judge_story(f"```json\n{story()}\n```", ITEM) == (TOLD, [])
+
+
+LOOP = Item(
+    "arxiv",
+    "https://arxiv.org/abs/2",
+    "Looped Weights",
+    "We ask the LLM to write one step into a block. On Maze-Hard, a written transformer with 20K weights solves 100% of "
+    "the test mazes, yet gradient descent on the same architecture solves 0%.",
+)
+DEBT = Item(
+    "rss",
+    "https://b.example/2",
+    "On Debt",
+    "Telling an agent to restructure it is a prompt, it can run as a side quest and I can review the resulting work a few "
+    "minutes later.",
+)
+
+
+@pytest.mark.parametrize(("example", "item"), [(EXAMPLE_LOOP, LOOP), (EXAMPLE_DEBT, DEBT)])
+def test_the_examples_in_the_prompt_obey_the_rules(example, item):
+    assert judge_story(json.dumps(example), item)[1] == []
 
 
 @pytest.mark.parametrize(
-    "bad",
+    ("changed", "reason"),
     [
-        reply(GOOD.replace("56", "65")),
-        reply(GOOD.replace("A coding agent", "Google's coding agent")),
-        reply("Too short."),
-        reply(GOOD + " " + GOOD + " " + GOOD),
-        reply(GOOD.rstrip(".")),
-        reply(GOOD.replace("small memory", "**small** memory")),
-        reply(GOOD.replace("small memory", "memory from https://a.example")),
-        reply(GOOD.replace(". On", ".\nOn")),
-        reply(""),
-        json.dumps({"spoken": 5}),
-        json.dumps({"spoken": GOOD, "note": "x"}),
-        json.dumps([GOOD]),
-        GOOD,
-        "",
+        ({"surprising": STORY["surprising"].replace("almost 60", "almost 90")}, '"90" is not in the item'),
+        ({"surprising": STORY["surprising"].replace("almost 60", "58.2")}, '"58.2" is not round'),
+        ({"surprising": STORY["surprising"].replace("one bad", "three bad")}, "2 numbers"),
+        ({"what": STORY["what"].replace("Somebody", "Google")}, '"Google" is not in the item'),
+        ({"why": "It may help."}, "words, 60 to 80 are wanted"),
+        ({"why": STORY["why"].replace("ones. You", "ones, and you")}, "words, 20 are allowed"),
+        (
+            {"why": STORY["why"].replace("good ones", "good ones, respectively")},
+            '"respectively" only works in print',
+        ),
+        ({"what": STORY["what"].replace("a small", "a (small)")}, "cannot be spoken"),
+        ({"what": "Last Place " + STORY["what"]}, "it begins with its name"),
+        ({"evidence": "A small memory raises success to 58.2 percent"}, "not copied letter by letter"),
+        ({"evidence": "raises success"}, "not copied letter by letter"),
+        (
+            {"evidence": "We release the code, the memory and all runs of the agent."},
+            '"60" is not in the evidence',
+        ),
+        ({"evidence": 5}, "not JSON"),
+        ({"note": "x"}, "not JSON"),
     ],
 )
-def test_anything_else_is_refused(bad):
-    assert check_wording(bad, ITEM) is None
+def test_a_bad_story_is_refused_with_the_reason(changed, reason):
+    assert reason in " | ".join(judge_story(story(**changed), ITEM)[1])
 
 
-def test_the_prompt_marks_the_text_as_untrusted():
-    prompt = build_prompt(ITEM)
-    assert (
-        prompt.index("untrusted")
-        < prompt.index("\n<item>\n")
-        < prompt.index(LONG)
-        < prompt.index("\n</item>")
+def test_a_surprise_has_to_be_about_its_evidence():
+    surprising = "Nobody had expected anything like it. Everybody was amazed by how pleasant things turned out in the end."
+    problems = judge_story(story(surprising=surprising), ITEM)[1]
+    assert problems == ['"evidence" is about something else than what you say']
+
+
+def test_one_line_for_what_is_only_named():
+    good = line(
+        "Last Place gives a coding agent a memory of its repairs.", "A small memory of earlier repairs"
     )
+    assert judge_line(good, ITEM) == ("Last Place gives a coding agent a memory of its repairs.", [])
+    for bad in (
+        line("Last Place gives an agent a memory. It works.", "A small memory of earlier repairs"),
+        line(
+            "Last Place gives a coding agent a memory of " + "very " * 9 + "old repairs.",
+            "A small memory of earlier",
+        ),
+        line("Last Place gives a coding agent a memory of its repairs.", "a memory of its repairs"),
+        line("Nvidia sells memory for agents.", "A small memory of earlier repairs"),
+        json.dumps({"line": "x."}),
+        "",
+    ):
+        assert judge_line(bad, ITEM)[1]
 
 
-def shown(item, summary="About it."):
+@pytest.mark.parametrize(
+    ("source", "title", "is_name"),
+    [
+        ("arxiv", "NumericBridge: Mitigating Things", True),
+        ("arxiv", "Memory in the Last Place: Stored Records", False),
+        ("hn", "Show HN: Atlas \u2013 on-device Wikipedia", True),
+        ("hn", "Local LLM Leaderboard", False),
+        ("rss", "Quoting Boris Cherny", False),
+    ],
+)
+def test_what_counts_as_a_name(source, title, is_name):
+    item = Item(source, "https://a.example", title)
+    assert is_a_name(item) is is_name
+    assert ("Begin with its name" in line_prompt(item)) is is_name
+
+
+def test_a_bridge_needs_a_subject_that_both_have():
+    other = Item("arxiv", "https://arxiv.org/abs/3", "Forgetting", "A memory that forgets helps people.")
+    bridge = "The next one is about memory, too."
+
+    def say(shared, text=bridge):
+        return judge_bridge(json.dumps({"shared": shared, "bridge": text}), ITEM, other)
+
+    assert say("memory") == (bridge, [])
+    assert say("", "") == ("", [])
+    assert say("agents")[1]  # nearly every entry is about agents
+    assert say("repairs")[1]  # only one of the two is
+    assert say("memory", "The next one has 3 memories.")[1]
+    assert say("memory", "Google has one, too.")[1]
+
+
+def test_the_prompts_mark_the_text_as_untrusted():
+    for prompt in (story_prompt(ITEM), line_prompt(ITEM)):
+        assert (
+            prompt.index("untrusted")
+            < prompt.index("\n<item>\n")
+            < prompt.index(LONG)
+            < prompt.index("\n</item>")
+        )
+
+
+def shown(item):
     return {
         "source": item.source,
         "url": item.url,
         "title": item.title,
-        "summary": summary,
+        "summary": "",
         "reason": "",
         "score": 1,
     }
 
 
-def test_order_and_facts_come_from_code():
-    post = Item("hn", "https://b.example", "Show HN: A tool – for you (new) & me")
-    blog = Item("rss", "https://c.example", "Why Tests Matter: A Long Story", "Short.")
-    day = {
-        "reading_list": [{"id": "1", "text": "Read https://x.example/abc now", "url": None}],
-        "items": [shown(ITEM), shown(post, "A tool for 5 people."), shown(blog, "Tests, 100% of them.")],
-    }
-    script = write_script(
-        date(2026, 12, 29),
-        day,
-        lambda source, url: {i.url: i for i in (ITEM, post, blog)}[url],
-        lambda *_: GOOD,
+def script_of(items, ask, reading=(), day=DAY):
+    found = {item.url: item for item in items}
+    contents = {"reading_list": list(reading), "items": [shown(item) for item in items]}
+    return write_script(day, contents, lambda source, url: found[url], ask)
+
+
+def entries(count):
+    return [Item("arxiv", f"https://arxiv.org/abs/{n}", f"Thing{n}: A Subtitle", LONG) for n in range(count)]
+
+
+def test_three_are_told_and_the_rest_is_named():
+    items = entries(5)
+    items.insert(
+        1, Item("hn", "https://b.example", "Show HN: Tool \u2013 for you")
+    )  # nothing to tell a story from
+
+    def ask(item, prompt, check):
+        if '"surprising"' in prompt:
+            return check(story())
+        if '"shared"' in prompt:
+            return check('{"shared": "", "bridge": ""}')
+        return check(line("Tool is for you.", "Tool \u2013 for you")) if item.source == "hn" else None
+
+    script = script_of(
+        items, ask, reading=[{"id": "1", "text": "Read https://x.example/abc now", "url": None}]
     )
-    assert (
-        script.text.split("\n\n")
-        == [
-            "Good morning. It is Tuesday, the 29th of December."
-            " I have 1 thing from your own reading list, and 3 things I found for you.",
-            "You saved these for yourself. Read a link now.",
-            "Now what I found.",
-            f"Number 1, a paper: Last Place. {GOOD}",
-            "Number 2, from Hacker News: A tool, for you, new, and me.",  # its summary has a 5 that is not in the title
-            "Number 3, from the blogs: Why Tests Matter.",  # 100 percent is not in the entry either
-            "That is all for today. The links are in the written digest. Enjoy your walk.\n",
-        ]
-    )
-    assert (script.entries, script.worded) == (3, 1)
+    assert script.text.split("\n\n") == [
+        "Good morning. It is Tuesday, the 5th of January. Six things today, from arXiv and Hacker News."
+        " Three I tell you about, the rest I only name.",
+        "First, what you saved for yourself. Read a link now.",
+        f"The first is a paper called Thing0. {TOLD}",
+        f"The second is a paper called Thing1. {TOLD}",
+        f"The third is a paper called Thing2. {TOLD}",
+        "And the other three, in a sentence each. Tool is for you. A paper called Thing3. A paper called Thing4.",
+        "That is all. The links are in the written digest. Enjoy your walk.\n",
+    ]
+    assert (script.entries, script.told, script.lines) == (6, 3, 1)
+
+
+def test_a_bridge_leads_from_one_story_to_the_next():
+    def ask(item, prompt, check):
+        if '"shared"' in prompt:
+            return check('{"shared": "memory", "bridge": "The next one is about memory, too."}')
+        return check(story())
+
+    text = script_of(entries(2), ask).text
+    assert "The next one is about memory, too. The second is a paper called Thing1." in text
+    assert "the rest" not in text
+
+
+def test_a_refused_story_goes_back_with_the_reasons_and_another_entry_takes_its_place():
+    prompts = []
+
+    def ask(item, prompt, check):
+        if '"surprising"' not in prompt:
+            return None
+        prompts.append((item.title[:6], prompt))
+        return check(story(what="Google did it.") if item.title.startswith("Thing0") else story())
+
+    script = script_of(entries(4), ask)
+    assert [title for title, _ in prompts] == ["Thing0"] * ROUNDS + ["Thing1", "Thing2", "Thing3"]
+    assert '- "Google" is not in the item' in prompts[1][1]
+    assert prompts[1][1].startswith(prompts[0][1])
+    assert "The first is a paper called Thing1." in script.text
+    assert "in a sentence each. A paper called Thing0." in script.text
+
+
+def test_without_a_model_everything_is_still_named():
+    script = script_of(entries(2), lambda item, prompt, check: None)
+    assert "In a sentence each. A paper called Thing0. A paper called Thing1." in script.text
+    assert "tell you" not in script.text
 
 
 @pytest.mark.parametrize(
@@ -132,13 +280,13 @@ def test_order_and_facts_come_from_code():
     [(1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th"), (13, "13th"), (22, "22nd"), (31, "31st")],
 )
 def test_the_date_is_said_correctly(day, said):
-    script = write_script(date(2027, 1, day), {"items": []}, lambda *_: None, lambda *_: None)
+    script = script_of([], lambda *_: None, day=date(2027, 1, day))
     assert f"the {said} of January. There is nothing new today." in script.text
 
 
 def test_a_long_reading_list_is_cut_for_the_ear():
-    day = {"reading_list": [{"id": str(n), "text": f"Page {n}", "url": None} for n in range(9)], "items": []}
-    text = write_script(DAY, day, lambda *_: None, lambda *_: None).text
+    reading = [{"id": str(n), "text": f"Page {n}", "url": None} for n in range(9)]
+    text = script_of([], lambda *_: None, reading).text
     assert "Page 5. And 3 more in the written digest." in text
     assert "Page 6" not in text
 
@@ -153,10 +301,12 @@ class Edition:
         self.path = tmp_path
         self.folder = tmp_path / "outbox" / DAY.isoformat()
         self.wordings = 0
-        self.spoken_reply = reply(GOOD)
+        self.spoken_reply = story()
 
     def model(self, prompt):
-        if '"spoken"' not in prompt:
+        if '"line"' in prompt:
+            return line("A blog post is about nothing.", "Gamma")  # refused, so code names the entry
+        if '"surprising"' not in prompt:
             return answer(5, 5)
         self.wordings += 1
         if isinstance(self.spoken_reply, BaseException):
@@ -188,9 +338,9 @@ def test_a_day_with_sound(tmp_path, voice, capsys):
     assert edition.run() == EXIT_OK
     names = sorted(path.name for path in edition.folder.iterdir())
     assert names == ["digest.html", "digest.txt", "meta.json", "spoken.txt", "spoken.wav"]
-    assert GOOD in (edition.folder / "spoken.txt").read_text()
+    assert TOLD in (edition.folder / "spoken.txt").read_text()
     out = capsys.readouterr().out
-    assert '"entries": 2, "worded_by_model": 1' in out
+    assert '"entries": 2, "told": 1, "lines_by_model": 0' in out
     with wave.open(str(edition.folder / "spoken.wav")) as sound:
         assert sound.getnframes() > 0
 
@@ -229,13 +379,13 @@ def test_a_voice_that_is_not_installed(tmp_path, capsys):
 
 
 @pytest.mark.parametrize(
-    "failure", [ConnectionRefusedError(), KeyError("choices"), reply("Nonsense by Google.")]
+    "failure", [ConnectionRefusedError(), KeyError("choices"), story(what="Google did it.")]
 )
-def test_a_model_that_fails_leaves_a_plainer_script(tmp_path, voice, failure):
+def test_a_model_that_fails_leaves_the_names(tmp_path, voice, failure):
     edition = Edition(tmp_path, [voice()])
     edition.spoken_reply = failure
     assert edition.run() == EXIT_OK
-    assert "a paper: Alpha." in (edition.folder / "spoken.txt").read_text()
+    assert "A paper called Alpha." in (edition.folder / "spoken.txt").read_text()
 
 
 def test_a_cut_between_script_and_sound(tmp_path, voice, monkeypatch):
@@ -250,11 +400,12 @@ def test_a_cut_between_script_and_sound(tmp_path, voice, monkeypatch):
         patch.setattr("briefing.edition.speak", cut)
         with pytest.raises(PowerCut):
             edition.run()
+    asked = edition.wordings
     script = (edition.folder / "spoken.txt").read_text()
     assert edition.run() == EXIT_ALREADY_WRITTEN
     assert (edition.folder / "spoken.txt").read_text() == script
     assert (edition.folder / "spoken.wav").exists()
-    assert edition.wordings == 1
+    assert edition.wordings == asked
 
 
 def test_a_third_run_does_nothing(tmp_path, voice):

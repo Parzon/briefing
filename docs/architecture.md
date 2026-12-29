@@ -55,10 +55,11 @@ Arrows point to what a module needs. `models` needs nothing.
 ```mermaid
 flowchart TB
   main["__main__"] --> runner
-  main --> agent --> wishes & shown & spoken & store
+  main --> agent --> wishes & shown & ear & edition & store
   main --> picking --> pick & paper_pages & replies & store
   main --> edition --> spoken & voice & store & outbox
-  spoken --> facts & reader
+  spoken --> story --> ear & facts & reader
+  ear --> facts
   main --> config & web & lock & compare & scorecard
   compare --> evaluate & interests & rank
   runner --> sources --> collect --> arxiv & hn & rss & hf & openalex
@@ -95,7 +96,9 @@ flowchart TB
 | `shown` | What earlier digests already showed, read from the outbox | reads files |
 | `reading_list` | What the owner sent from the phone, checked line by line | reads a file |
 | `health` | Has a source gone quiet, judged by its announcement days? | yes |
-| `spoken` | The digest as a script for the ear; what may be spoken | takes the model |
+| `spoken` | The digest as a script for the ear: three told, the rest named | takes the model |
+| `story` | Ask the model to tell one thing, check each part of the answer, send it back with the reasons | takes the model |
+| `ear` | What can be followed when it is heard once | yes |
 | `facts` | Numbers and names of a wording that its source does not have | yes |
 | `edition` | Make the spoken edition of a finished day, the missing parts only | writes files |
 | `voice` | Run the voice program and check its sound file | runs a program |

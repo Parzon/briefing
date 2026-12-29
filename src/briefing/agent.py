@@ -12,10 +12,9 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from briefing.models import Item
-from briefing.replies import prompt_hash
+from briefing.ear import for_the_ear, spoken_name
+from briefing.edition import SCRIPT
 from briefing.shown import digests_until
-from briefing.spoken import build_prompt, check_wording, for_the_ear, short_title
 from briefing.store import Store
 from briefing.text import clean, safe_url
 from briefing.wishes import VOTES, Kind, Wish, understand
@@ -63,7 +62,7 @@ class Entry:
 
     @property
     def spoken_title(self) -> str:
-        return for_the_ear(short_title(clean(self.title))).rstrip(".")
+        return spoken_name(clean(self.title))
 
 
 @dataclass(frozen=True)
@@ -72,6 +71,7 @@ class Digests:
 
     entries: dict[date, list[Entry]]
     reading: dict[date, list[str]]
+    scripts: dict[date, str]
 
     def all(self) -> list[Entry]:
         return [entry for entries in self.entries.values() for entry in entries]
@@ -96,7 +96,13 @@ def load(outbox: Path, today: date) -> Digests:
         ]
         for day, meta in metas.items()
     }
-    return Digests(entries, reading)
+    scripts = {day: _script(outbox / day.isoformat() / SCRIPT) for day in metas}
+    return Digests(entries, reading, scripts)
+
+
+def _script(path: Path) -> str:
+    """The spoken edition of a day, "" when there is none."""
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
 def _entry(day: date, place: int, item: object) -> Entry | None:
@@ -129,7 +135,7 @@ def answer(text: str, outbox: Path, store: Store | None, today: date) -> Answer:
     found = _find(digests, wish, context, today)
     if isinstance(found, Answer):
         return found
-    return _vote(found, wish.kind, store) if wish.kind in VOTES else _more(found, store)
+    return _vote(found, wish.kind, store) if wish.kind in VOTES else _more(found, digests)
 
 
 def _parse(text: str) -> tuple[str, str, str]:
@@ -298,20 +304,20 @@ def _last_mentioned(digests: Digests, context: str) -> Entry | None:
     return entry
 
 
-def _more(entry: Entry, store: Store | None) -> Answer:
-    text = _kept_wording(entry, store) or for_the_ear(clean(entry.summary))
+def _more(entry: Entry, digests: Digests) -> Answer:
+    text = _told_story(entry, digests.scripts[entry.day]) or for_the_ear(clean(entry.summary))
     day = f"{entry.day:%A}, {entry.day.day} {entry.day:%B}"
     show = f"**{_link(entry)}**\n\n{_markdown(entry.summary)}\n\nWhy: {_markdown(entry.reason)}\n\n{entry.source}, {day}"
     return Answer(f"Number {entry.place}, {entry.spoken_title}. {text}", show)
 
 
-def _kept_wording(entry: Entry, store: Store | None) -> str | None:
-    """The wording of the spoken edition, when there is one: made for the ear, and checked."""
-    item: Item | None = store.find(entry.source, entry.url) if store is not None else None
-    if store is None or item is None or item.id is None:
-        return None
-    reply = store.reply(item.id, prompt_hash(build_prompt(item)))
-    return check_wording(reply, item) if reply is not None else None
+def _told_story(entry: Entry, script: str) -> str | None:
+    """What the spoken edition of that day told about the entry: made for the ear, and checked."""
+    title = re.escape(entry.spoken_title)
+    told = re.search(
+        rf"^(?:.*\. )?The (?:first|second|third) is a \w+ called {title}\.? (.+)$", script, re.MULTILINE
+    )
+    return told.group(1) if told else None
 
 
 def _vote(entry: Entry, kind: Kind, store: Store | None) -> Answer:

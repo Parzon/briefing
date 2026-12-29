@@ -14,8 +14,9 @@ from pathlib import Path
 from briefing.models import Item
 from briefing.outbox import add_file
 from briefing.replies import Model, ask_once
-from briefing.spoken import check_wording, script_line, write_script
+from briefing.spoken import script_line, write_script
 from briefing.store import Store
+from briefing.story import Ask
 from briefing.voice import VoiceError, speak
 
 SCRIPT, SOUND = "spoken.txt", "spoken.wav"
@@ -47,12 +48,12 @@ def make_edition(folder: Path, day: date, store: Store, model: Model, command: S
     return edition
 
 
-def _asker(store: Store, model: Model) -> Callable[[Item, str], str | None]:
-    def ask(item: Item, prompt: str) -> str | None:
+def _asker(store: Store, model: Model) -> Ask:
+    def ask(item: Item, prompt: str, check: Callable[[str], str | None]) -> str | None:
         if item.id is None:
             return None  # an entry that is no longer stored: the digest's own words have to do
         try:
-            return ask_once(store, item.id, prompt, model, lambda reply: check_wording(reply, item))
+            return ask_once(store, item.id, prompt, model, check)
         except sqlite3.Error:
             raise  # the database failing is not the model failing
         except Exception:  # noqa: BLE001 - whatever is wrong with the model, the script goes on without it
